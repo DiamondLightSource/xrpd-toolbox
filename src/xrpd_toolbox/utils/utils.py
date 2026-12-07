@@ -644,48 +644,116 @@ def wait_for_file(
         time.sleep(poll_interval)
 
 
-def wait_for_finished_file(
+def wait_for_written_file(
     filepath: str | Path,
-    timeout: int | float | None = 300,
-    poll_interval: int | float = 5,
-    stable_for: int | float = 2.0,
+    timeout: float | None = 300,
+    poll_interval: float = 5,
+    stable_for: float = 2.0,
 ) -> None:
     """Wait until filepath exists and its size has been stable for stable_for seconds.
 
-    Logs how long it has been waiting on every poll.
-
     Raises:
-        TimeoutError: if the file does not appear
-        or finish writing within timeout seconds.
+        TimeoutError: if the file does not appear or
+        finish writing within timeout seconds.
     """
     filepath = Path(filepath)
-    start_time = time.monotonic()
-
+    start = time.monotonic()
     last_size: int | None = None
-    stable_since: float | None = None
+    stable_since = start
 
     while True:
         now = time.monotonic()
-        duration = now - start_time
 
-        if timeout is not None and duration >= timeout:
-            if filepath.exists():
-                raise TimeoutError(
-                    f"{filepath} did not finish writing after {timeout} seconds"
-                )
-            raise TimeoutError(f"{filepath} does not exist after {timeout} seconds")
+        try:
+            size: int | None = filepath.stat().st_size
+        except FileNotFoundError:
+            size = None
 
-        if filepath.exists():
-            size = filepath.stat().st_size
+        if size is not None and size == last_size and now - stable_since >= stable_for:
+            return
+        if size != last_size:
+            last_size, stable_since = size, now
 
-            if size != last_size:
-                last_size = size
-                stable_since = now
-            elif stable_since is not None and now - stable_since >= stable_for:
-                # stable_since always set when last_size is
-                return
-
-        state = "still being written" if filepath.exists() else "does not exist yet"
-        logger.info(f"Waited {duration:.0f} seconds for {filepath} to finish, {state}")
+        if timeout is not None and now - start >= timeout:
+            reason = "does not exist" if size is None else "did not finish writing"
+            raise TimeoutError(f"{filepath} {reason} after {timeout} seconds")
 
         time.sleep(poll_interval)
+
+        state = "does not exist yet" if size is None else "still being written"
+        logger.info(
+            f"Waited {now - start:.0f} seconds for {filepath} to finish, {state}"
+        )
+
+
+def _open_all(nexus_path: Path) -> None:
+    """Open nexus_path and every file it links to,
+    raising OSError if any can't be opened."""
+    linked: set[Path] = set()
+
+    def collect(
+        name: str, link: h5py.HardLink | h5py.SoftLink | h5py.ExternalLink
+    ) -> None:
+        if isinstance(link, h5py.ExternalLink):
+            linked.add(nexus_path.parent / link.filename)
+
+    with h5py.File(nexus_path, "r") as f:
+        f.visititems_links(collect)
+
+    for path in linked:
+        with h5py.File(path, "r"):
+            pass
+
+
+def wait_for_nexus(
+    nexus_path: str | Path,
+    timeout: float | None = 300,
+    poll_interval: float = 5,
+) -> None:
+    """Wait until nexus_path and every file it links to can be opened for reading.
+
+    Raises:
+        TimeoutError: if any file is still missing or
+        open for writing after timeout seconds.
+    """
+    nexus_path = Path(nexus_path)
+    start = time.monotonic()
+
+    while True:
+        try:
+            _open_all(nexus_path)
+            return
+        except OSError as e:  # includes FileNotFoundError
+            error = e
+
+        if timeout is not None and time.monotonic() - start >= timeout:
+            raise TimeoutError(
+                f"{nexus_path} or a file it links to could not be"
+                "opened after {timeout} seconds"
+            ) from error
+
+        time.sleep(poll_interval)
+        logger.info(
+            f"Waited {time.monotonic() - start:.0f} seconds for {nexus_path}: {error}"
+        )
+
+
+def wait_for_finished_file(
+    filepath: str | Path,
+    timeout: float | None = 300,
+    poll_interval: float = 5,
+    stable_for: float = 2.0,
+) -> None:
+
+    filepath = Path(filepath)
+
+    if filepath.suffix == ".nxs":
+        wait_for_nexus(nexus_path=filepath)
+
+    else:
+        wait_for_written_file(
+            filepath=filepath,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            stable_for=stable_for,
+        )
