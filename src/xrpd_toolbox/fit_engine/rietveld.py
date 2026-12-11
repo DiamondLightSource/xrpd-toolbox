@@ -22,6 +22,7 @@ from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.fit_engine.fit_statistics import (
     calculate_chi_squared,
     calculate_reduced_chi_squared,
+    calculate_rp,
     calculate_rwp,
 )
 from xrpd_toolbox.fit_engine.fitting_core import (
@@ -151,6 +152,31 @@ class ReitveldRefinement(Model[ScatteringData]):
             y_obs_error=self.data.e,
         )
 
+    @computed_field
+    @property
+    def rwp(self) -> float:
+        """Weighted profile R-factor, in % (inf before a profile is calculated)"""
+        if self.calculated_intensity is None:
+            return np.inf
+
+        return 100 * calculate_rwp(
+            y_calc=self.calculated_intensity,
+            y_obs=self.data.y,
+            y_obs_error=self.data.e,
+        )
+
+    @computed_field
+    @property
+    def rp(self) -> float:
+        """Profile R-factor, in % (inf before a profile is calculated)"""
+        if self.calculated_intensity is None:
+            return np.inf
+
+        return 100 * calculate_rp(
+            y_calc=self.calculated_intensity,
+            y_obs=self.data.y,
+        )
+
     def calculate_residual(self) -> np.ndarray:
         # http://pd.chem.ucl.ac.uk/pdnn/refine1/practice.htm
 
@@ -238,9 +264,6 @@ if __name__ == "__main__":
         print(model.get_refinement_parameters())
 
         model.refine(plot=True, verbose=False)
-
-        rwp = calculate_rwp(model.calculate_profile(), data.y, data.e)
-        print(f"Rwp: {100 * rwp:.2f}%")
 
         model.save(output_name)
 

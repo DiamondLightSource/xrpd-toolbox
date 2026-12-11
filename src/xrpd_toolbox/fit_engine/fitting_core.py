@@ -713,8 +713,8 @@ def refine_model(
         rp = calculate_rp(y_calc=y_calc, y_obs=model.data.y)
 
         print(f"Reduced chi-squared: {reduced_chi_squared}")
-        print(f"Rwp: {rwp}")
-        print(f"Rp: {rp}")
+        print(f"Rwp: {100 * rwp:.3f}%")
+        print(f"Rp: {100 * rp:.3f}%")
 
         if verbose:
             for path, param in parameters:
