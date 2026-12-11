@@ -40,6 +40,7 @@ from xrpd_toolbox.core import (
     XYEData,
 )
 from xrpd_toolbox.fit_engine.fit_statistics import (
+    calculate_expected_r_factor,
     calculate_reduced_chi_squared,
     calculate_rp,
     calculate_rwp,
@@ -533,6 +534,9 @@ def _annotate_final_plot(model: Model, plot_state: PlotState, n_parameters: int)
     reduced_chi_squared = calculate_reduced_chi_squared(
         y_calc=y_calc, y_obs=y_obs, n_parameters=n_parameters, y_obs_error=y_err
     )
+    rexp = calculate_expected_r_factor(
+        y_obs=y_obs, n_parameters=n_parameters, y_obs_error=y_err
+    )
 
     plot_state.ax.set_title(data.title)
     plot_state.ax.text(
@@ -540,6 +544,8 @@ def _annotate_final_plot(model: Model, plot_state: PlotState, n_parameters: int)
         0.97,
         f"$R_{{wp}}$ = {100 * rwp:.2f}%\n"
         f"$R_p$ = {100 * rp:.2f}%\n"
+        f"$R_{{exp}}$ = {100 * rexp:.2f}%\n"
+        f"GoF = {rwp / rexp:.3g}\n"
         f"$\\chi^2_{{red}}$ = {reduced_chi_squared:.3g}",
         transform=plot_state.ax.transAxes,
         ha="right",
@@ -644,7 +650,7 @@ def refine_model(
         Optional callback invoked with the current parameter vector.
     verbose : bool, optional
         If True (default), also print the parameter values after each evaluation
-        (reduced chi-squared, Rwp and Rp are always printed).
+        (reduced chi-squared, Rwp, Rp, Rexp and GoF are always printed).
     weighted : bool, optional
         If True (default), minimise the Rietveld weighted residuals
         sqrt(w) * (y_obs - y_calc), ie. the quantity that Rwp and chi-squared
@@ -690,6 +696,11 @@ def refine_model(
 
         plot_callback = _no_plot
 
+    # depends only on the data and the number of refined parameters
+    rexp = calculate_expected_r_factor(
+        y_obs=model.data.y, n_parameters=len(parameters), y_obs_error=model.data.e
+    )
+
     def _evaluate(x: np.ndarray) -> np.ndarray:
         _update_parameters(parameters, x)
         if step_time is not None and step_time > 0:
@@ -715,6 +726,8 @@ def refine_model(
         print(f"Reduced chi-squared: {reduced_chi_squared}")
         print(f"Rwp: {100 * rwp:.3f}%")
         print(f"Rp: {100 * rp:.3f}%")
+        print(f"Rexp: {100 * rexp:.3f}%")
+        print(f"GoF: {rwp / rexp:.3f}")
 
         if verbose:
             for path, param in parameters:
