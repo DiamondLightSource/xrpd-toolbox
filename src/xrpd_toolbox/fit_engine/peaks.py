@@ -18,7 +18,7 @@ from pydantic import Field
 from scipy.optimize import curve_fit
 from scipy.special import erf
 
-from xrpd_toolbox.core import Parameter
+from xrpd_toolbox.core import Parameter, SerialisableNDArray
 from xrpd_toolbox.fit_engine.background import Background
 from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
 
@@ -700,6 +700,32 @@ PeakType = Annotated[
     GaussianPeak | LorentzianPeak | PseudoVoigtPeak | TopHatPeak,
     Field(discriminator="peak_type"),
 ]
+
+
+class PeakProfile(RefinementBaseModel):
+    """A profile made of a sum of peaks plus a background"""
+
+    phase_scale: int | float | Parameter = Parameter(value=1e-5, bounds=[0, np.inf])
+    x: SerialisableNDArray
+    peaks: list[PeakType]
+    background: np.ndarray | int | float | Background = 0.0
+    wdt: int | float = 5
+
+    @property
+    def sorted_peaks(self):
+        return sorted(self.peaks, key=lambda p: p.centre)
+
+    # @timeit
+    def calculate_profile(self):
+        """calculates the profile with the parameters stored within self"""
+
+        return calculate_profile(
+            x=self.x,
+            peaks=self.sorted_peaks,
+            background=self.background,
+            phase_scale=float(self.phase_scale),
+            wdt=self.wdt,
+        )
 
 
 if __name__ == "__main__":

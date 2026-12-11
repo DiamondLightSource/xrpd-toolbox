@@ -364,6 +364,13 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
     def calculate_profile(self):
         raise NotImplementedError("Must implmenet calculate_profile for Model subclass")
 
+    def peak_positions(self) -> np.ndarray | None:
+        """Positions (in data x units) to mark as peak ticks on refinement plots.
+
+        Valid after calculate_profile has been called. None means no markers;
+        override in subclasses that have peaks (eg. ReitveldRefinement)."""
+        return None
+
     def refine(
         self,
         method: RefineMethod = "least_squares",
@@ -410,6 +417,13 @@ class PlotState:
     canvas: FigureCanvasAgg
     background: Any
     offset: float
+    peak_markers: Line2D | None = None
+
+
+def _peak_marker_y(diff_curve: np.ndarray, y_obs: np.ndarray) -> float:
+    """Height of the peak tick marks: just below the lowest point of the
+    difference curve, so the ticks never overlap it"""
+    return float(np.min(diff_curve) - 0.03 * np.max(y_obs))
 
 
 def setup_plot(model: Model) -> PlotState:
@@ -437,6 +451,21 @@ def setup_plot(model: Model) -> PlotState:
         label="Obs - Calc",
     )
 
+    # peak tick marks below the difference curve (standard Rietveld layout)
+    peak_marker_y = _peak_marker_y(y_obs - y_calc + offset, y_obs)
+    peak_markers = None
+    positions = model.peak_positions()
+    if positions is not None:
+        (peak_markers,) = ax.plot(
+            positions,
+            np.full(len(positions), peak_marker_y),
+            linestyle="none",
+            marker="|",
+            markersize=10,
+            color="green",
+            label="Peak positions",
+        )
+
     ax.legend()
 
     x_unit = getattr(model.data, "x_unit", "index")
@@ -450,7 +479,13 @@ def setup_plot(model: Model) -> PlotState:
     background = canvas.copy_from_bbox(ax.bbox)
 
     return PlotState(
-        fig, ax, (line_obs, line_calc, line_diff), canvas, background, offset
+        fig,
+        ax,
+        (line_obs, line_calc, line_diff),
+        canvas,
+        background,
+        offset,
+        peak_markers=peak_markers,
     )
 
 
@@ -461,7 +496,13 @@ def update_plot(model: Model, plot_state: PlotState) -> None:
     y_calc = model.calculate_profile()
 
     line_calc.set_ydata(y_calc)
-    line_diff.set_ydata(y_obs - y_calc + plot_state.offset)
+    diff_curve = y_obs - y_calc + plot_state.offset
+    line_diff.set_ydata(diff_curve)
+
+    positions = model.peak_positions()
+    if plot_state.peak_markers is not None and positions is not None:
+        marker_y = _peak_marker_y(diff_curve, y_obs)
+        plot_state.peak_markers.set_data(positions, np.full(len(positions), marker_y))
 
     plot_state.ax.relim()
     plot_state.ax.autoscale_view()
@@ -473,6 +514,8 @@ def update_plot(model: Model, plot_state: PlotState) -> None:
     plot_state.ax.draw_artist(line_obs)
     plot_state.ax.draw_artist(line_calc)
     plot_state.ax.draw_artist(line_diff)
+    if plot_state.peak_markers is not None:
+        plot_state.ax.draw_artist(plot_state.peak_markers)
     plot_state.canvas.blit(plot_state.ax.bbox)
 
     plot_state.canvas.flush_events()

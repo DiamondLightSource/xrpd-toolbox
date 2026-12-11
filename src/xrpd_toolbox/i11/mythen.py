@@ -19,7 +19,7 @@ from xrpd_toolbox.core import XRPDBaseModel, XYEData
 from xrpd_toolbox.data_loader import BaseDataLoader
 
 # from xrpd_toolbox.fit_engine.peaks import fit_peaks
-from xrpd_toolbox.fit_engine.profile_calculation import Structure
+from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.utils.messenger import Messenger
 from xrpd_toolbox.utils.mythen_utils import channel_to_angle, modules_to_pixels
 from xrpd_toolbox.utils.utils import (

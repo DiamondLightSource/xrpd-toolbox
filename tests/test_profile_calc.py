@@ -5,9 +5,10 @@ import pytest
 
 from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.background import Background, LinearInterpolationBackground
+from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.fit_engine.fit_statistics import calculate_rwp
 from xrpd_toolbox.fit_engine.fitting_core import ScatteringData, refine_model
-from xrpd_toolbox.fit_engine.profile_calculation import ReitveldRefinement, Structure
+from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
 from xrpd_toolbox.utils.unit_conversion import beam_energy_to_wavelength
 
 # Paths relative to this test file
