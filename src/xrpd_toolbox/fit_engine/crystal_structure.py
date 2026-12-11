@@ -2,6 +2,7 @@
 asymmetric unit by symmetry, CIF loading, and calculation of reflection
 positions and intensities."""
 
+from collections.abc import Sequence
 from functools import cached_property
 from pathlib import Path
 from typing import Literal, TypeAlias
@@ -15,6 +16,7 @@ from xrpd_toolbox.constants.constants import (
 )
 from xrpd_toolbox.core import (
     DataType,
+    Parameter,
 )
 from xrpd_toolbox.fit_engine.atom import Atoms
 from xrpd_toolbox.fit_engine.background import (
@@ -34,7 +36,7 @@ from xrpd_toolbox.fit_engine.intensity_corrections import (
     lorentz_polarisation,
 )
 from xrpd_toolbox.fit_engine.lattice import (
-    Lattice,
+    LatticeType,
     crystal_lattice_factory,
 )
 from xrpd_toolbox.fit_engine.peaks import (
@@ -109,7 +111,7 @@ class Structure(RefinementBaseModel):
     """
 
     spacegroup: str = "P1"
-    lattice: Lattice
+    lattice: LatticeType
     atoms: Atoms
     name: str | None = None
     source: str | None = None
@@ -165,25 +167,19 @@ class Structure(RefinementBaseModel):
         return list(self.spacegroup)[0]
 
     def reciprocal_lattice_matrix(self):
+        a, b, c, alpha, beta, gamma = self.lattice.cell_radians()
         return reciprocal_lattice_matrix(
-            a=float(self.lattice.a),
-            b=float(self.lattice.b),
-            c=float(self.lattice.c),
-            alpha=float(self.lattice.alpha_radians),
-            beta=float(self.lattice.beta_radians),
-            gamma=float(self.lattice.gamma_radians),
+            a=a, b=b, c=c, alpha=alpha, beta=beta, gamma=gamma
         )
 
     @property
-    def volume(self):
-        return unit_cell_volume(
-            a=float(self.lattice.a),
-            b=float(self.lattice.b),
-            c=float(self.lattice.c),
-            alpha=float(self.lattice.alpha_radians),
-            beta=float(self.lattice.beta_radians),
-            gamma=float(self.lattice.gamma_radians),
-            degrees=True,
+    def volume(self) -> float:
+        """Unit cell volume in cubic Angstrom"""
+        a, b, c, alpha, beta, gamma = self.lattice.cell()
+        return float(
+            unit_cell_volume(
+                a=a, b=b, c=c, alpha=alpha, beta=beta, gamma=gamma, degrees=True
+            )
         )
 
     # TODO: Make this read from the cif file if provided
@@ -502,3 +498,104 @@ def cif_to_structure(cif_filepath: str | Path) -> Structure:
     )
 
     return structure
+
+
+def _phase_fraction_parameter(value: float = 1.0, refine: bool = True) -> Parameter:
+    return Parameter(value=value, refine=refine, bounds=[0, np.inf])
+
+
+class Phase(RefinementBaseModel):
+    """One crystalline phase in the sample: its structure and how much of it
+    there is. phase_fraction is a relative amount (it scales the phase's
+    intensities); see Phases.normalised_fractions for fractions summing to 1."""
+
+    structure: Structure
+    phase_fraction: float | Parameter = _phase_fraction_parameter()
+
+    @classmethod
+    def from_cif(
+        cls,
+        cif_filepath: str | Path,
+        phase_fraction: float = 1.0,
+        refine: bool = True,
+    ) -> "Phase":
+        return cls(
+            structure=cif_to_structure(cif_filepath),
+            phase_fraction=_phase_fraction_parameter(phase_fraction, refine),
+        )
+
+    @property
+    def name(self) -> str | None:
+        """The structure's name, or the cif file name if the cif has no name"""
+        if self.structure.name is not None:
+            return self.structure.name
+        if self.structure.source is not None:
+            return Path(self.structure.source).stem
+        return None
+
+
+class Phases(RefinementBaseModel):
+    """All the phases in a sample.
+
+    As a RefinementBaseModel, refine_all() / refine_none() act on every
+    parameter of every phase, eg. to refine only the phase fractions:
+        phases.refine_none(keep_refined=["phase_fraction"])
+    """
+
+    phases: list[Phase] = []
+
+    @classmethod
+    def from_cif(
+        cls,
+        *cif_filepaths: str | Path,
+        phase_fractions: Sequence[float] | None = None,
+    ) -> "Phases":
+        """eg. Phases.from_cif("Si.cif", "LaB6.cif", phase_fractions=[0.7, 0.3])"""
+        if phase_fractions is None:
+            phase_fractions = [1.0 / len(cif_filepaths)] * len(cif_filepaths)
+
+        if len(phase_fractions) != len(cif_filepaths):
+            raise ValueError(
+                f"{len(cif_filepaths)} cif files but {len(phase_fractions)} "
+                "phase fractions"
+            )
+
+        return cls(
+            phases=[
+                Phase.from_cif(cif, phase_fraction=fraction)
+                for cif, fraction in zip(cif_filepaths, phase_fractions, strict=True)
+            ]
+        )
+
+    def add_cif(self, cif_filepath: str | Path, phase_fraction: float = 1.0) -> Phase:
+        phase = Phase.from_cif(cif_filepath, phase_fraction=phase_fraction)
+        self.phases.append(phase)
+        return phase
+
+    def __len__(self) -> int:
+        return len(self.phases)
+
+    def get_phase(self, name_or_index: str | int) -> Phase:
+        """A phase by position, or by its structure name"""
+        if isinstance(name_or_index, int):
+            return self.phases[name_or_index]
+
+        for phase in self.phases:
+            if phase.name == name_or_index:
+                return phase
+
+        raise KeyError(
+            f"No phase named {name_or_index}, phases are: "
+            f"{[phase.name for phase in self.phases]}"
+        )
+
+    @property
+    def normalised_fractions(self) -> np.ndarray:
+        """phase fractions scaled to sum to 1"""
+        fractions = np.array([float(phase.phase_fraction) for phase in self.phases])
+        total = np.sum(fractions)
+
+        if total <= 0:
+            raise ValueError("Phase fractions must sum to a positive number")
+
+        return fractions / total

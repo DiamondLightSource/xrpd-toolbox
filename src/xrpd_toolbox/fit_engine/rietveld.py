@@ -3,6 +3,7 @@ crystal structure, instrument resolution function and background."""
 
 from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -13,6 +14,7 @@ from xrpd_toolbox.core import (
     Parameter,
     ScatteringData,
     SerialisableNDArray,
+    XRPDBaseModel,
 )
 from xrpd_toolbox.fit_engine.background import (
     Background,
@@ -39,8 +41,18 @@ from xrpd_toolbox.utils.unit_conversion import (
 )
 
 
+class Profile(XRPDBaseModel):
+    """The calculated pattern: what ReitveldRefinement.calculate_profile produced.
+
+    intensity is the calculated y at each data x (peaks * scale + background).
+    reflections are the peaks (hkl and positions) inside the data range."""
+
+    intensity: SerialisableNDArray = Field(repr=False)
+    reflections: Reflections = Field(repr=False)
+
+
 class ReitveldRefinement(Model[ScatteringData]):
-    phase_scale: int | float | Parameter = Parameter(value=1e-2, bounds=[0, np.inf])
+    phase_scale: int | float | Parameter = Parameter(value=1, bounds=[0, np.inf])
     structure: Structure | list[Structure]
     zero_offset: int | float | Parameter = Parameter(value=0, bounds=[-10, 10])
     irf: IntrumentResolutionFunction = Field(default=FCJPseudoVoigt())
@@ -50,12 +62,9 @@ class ReitveldRefinement(Model[ScatteringData]):
     intensity_modifiers: Parameter | None = None
     position_modifiers: Parameter | None = None
     shape_modifiers: Parameter | None = None
-    calculated_intensity: SerialisableNDArray | None = Field(
+    profile: Profile | None = Field(
         default=None, repr=False
-    )  # this gets created the first time calc profile is run
-    reflections: Reflections | None = Field(
-        default=None, repr=False
-    )  # the peaks inside the data range, updated each time calc profile is run
+    )  # the calculated pattern, updated each time calculate_profile is run
 
     """How can we divide down a reitveld refinement -
     peaks pos/intensity, peak width function, background, detecor parameters
@@ -86,7 +95,51 @@ class ReitveldRefinement(Model[ScatteringData]):
         else:
             raise Exception("Unknown structure")
 
-    def calculate_profile(self) -> np.ndarray:
+    def model_post_init(self, __context: Any):
+        super().model_post_init(__context)
+
+        # the absolute scale of the calculated intensities depends on the
+        # structure and the counting time, so a fixed default can be many
+        # orders of magnitude out. Start from a least-squares estimate instead,
+        # unless the scale was given (or loaded from a saved refinement).
+        if "phase_scale" not in self.model_fields_set and isinstance(
+            self.structure, Structure
+        ):
+            self.estimate_phase_scale()
+
+    def estimate_phase_scale(self) -> float:
+        """Set phase_scale to the least-squares best scale of the calculated
+        peaks to the background-subtracted data, keeping everything else fixed.
+
+        Returns the new scale."""
+        peaks, _ = self._calculate_peak_profile()
+
+        y_minus_background = self.data.y - self._calculate_background()
+        denominator = float(np.dot(peaks, peaks))
+        scale = (
+            float(np.dot(peaks, y_minus_background)) / denominator if denominator else 0
+        )
+
+        if not np.isfinite(scale) or scale <= 0:
+            scale = 1.0  # no peaks in range, or nothing above background
+
+        if isinstance(self.phase_scale, Parameter):
+            self.phase_scale.value = scale
+        else:
+            self.phase_scale = scale
+
+        return scale
+
+    def _calculate_background(self) -> np.ndarray | float | int:
+        if isinstance(self.background, Background):
+            return self.background.calculate(x=self.data.x)
+        if isinstance(self.background, Parameter):
+            return float(self.background)
+        return self.background
+
+    def _calculate_peak_profile(self) -> tuple[np.ndarray, Reflections]:
+        """The unscaled peak intensity at each data x, and the reflections
+        inside the data range."""
         if not isinstance(self.structure, Structure):
             raise NotImplementedError("Not yet implemented for mullti-phase patterns")
 
@@ -99,7 +152,7 @@ class ReitveldRefinement(Model[ScatteringData]):
 
         # peak centres are calculated on the zero-corrected axis, so shift them
         # back onto the data axis, and keep only those inside the data range
-        self.reflections = Reflections(
+        reflections = Reflections(
             hkl=hkl, positions=peak_centres_tthdeg + zero_offset
         ).in_range(float(np.min(self.data.x)), float(np.max(self.data.x)))
 
@@ -109,44 +162,43 @@ class ReitveldRefinement(Model[ScatteringData]):
             peak_intensities=intensity,
         )
 
-        if isinstance(self.background, Background):
-            background = self.background.calculate(x=self.data.x)
-        else:
-            background = self.background
+        return calculated_intensity, reflections
 
-        self.calculated_intensity = (
+    def calculate_profile(self) -> np.ndarray:
+        calculated_intensity, reflections = self._calculate_peak_profile()
+
+        intensity = (
             calculated_intensity * float(self.phase_scale)
-        ) + background
+        ) + self._calculate_background()
 
-        return self.calculated_intensity
+        self.profile = Profile(intensity=intensity, reflections=reflections)
+
+        return intensity
 
     def peak_positions(self) -> np.ndarray | None:
-        if self.reflections is None:
+        if self.profile is None:
             return None
-        return self.reflections.positions
+        return self.profile.reflections.positions
 
     @computed_field
     @property
     def chi_squared(self) -> float:
-        if self.calculated_intensity is not None:
-            chi_squared = calculate_chi_squared(
-                self.calculated_intensity, self.data.y, self.data.e
-            )
-
-            return chi_squared
-
-        else:
+        if self.profile is None:
             return np.inf
+
+        return calculate_chi_squared(
+            y_calc=self.profile.intensity, y_obs=self.data.y, y_obs_error=self.data.e
+        )
 
     @computed_field
     @property
     def reduced_chi_squared(self) -> float:
         """chi-squared / (N observations - P refined parameters)"""
-        if self.calculated_intensity is None:
+        if self.profile is None:
             return np.inf
 
         return calculate_reduced_chi_squared(
-            y_calc=self.calculated_intensity,
+            y_calc=self.profile.intensity,
             y_obs=self.data.y,
             n_parameters=len(self.get_refinement_parameters()),
             y_obs_error=self.data.e,
@@ -156,11 +208,11 @@ class ReitveldRefinement(Model[ScatteringData]):
     @property
     def rwp(self) -> float:
         """Weighted profile R-factor, in % (inf before a profile is calculated)"""
-        if self.calculated_intensity is None:
+        if self.profile is None:
             return np.inf
 
         return 100 * calculate_rwp(
-            y_calc=self.calculated_intensity,
+            y_calc=self.profile.intensity,
             y_obs=self.data.y,
             y_obs_error=self.data.e,
         )
@@ -169,26 +221,21 @@ class ReitveldRefinement(Model[ScatteringData]):
     @property
     def rp(self) -> float:
         """Profile R-factor, in % (inf before a profile is calculated)"""
-        if self.calculated_intensity is None:
+        if self.profile is None:
             return np.inf
 
         return 100 * calculate_rp(
-            y_calc=self.calculated_intensity,
+            y_calc=self.profile.intensity,
             y_obs=self.data.y,
         )
 
     def calculate_residual(self) -> np.ndarray:
         # http://pd.chem.ucl.ac.uk/pdnn/refine1/practice.htm
 
-        self.calculated_intensity = self.calculate_profile()
-
-        _ = self.chi_squared
-
-        return self.data.y - self.calculated_intensity
+        return self.data.y - self.calculate_profile()
 
     def plot(self):
-        # if self.calculated_intensity is None:
-        self.calculated_intensity = self.calculate_profile()
+        calculated_intensity = self.calculate_profile()
 
         if isinstance(self.background, Background):
             background = self.background.calculate(self.data.x)
@@ -197,8 +244,8 @@ class ReitveldRefinement(Model[ScatteringData]):
 
         plot_data = FittedDataPlot(
             **self.data.model_dump(),
-            calc=self.calculated_intensity,
-            diff=self.data.y - self.calculated_intensity,
+            calc=calculated_intensity,
+            diff=self.data.y - calculated_intensity,
             background=background,
         )
         plot_data.plot()
@@ -241,25 +288,21 @@ if __name__ == "__main__":
         # depend on wavelength / a, so the two cannot both be refined.
         # Fix a (at the value in the CIF - set it to the certified value of the Si
         # standard used) and refine the wavelength instead.
-        assert isinstance(model.structure, Structure)
-        lattice_a = model.structure.lattice.a
-        assert isinstance(lattice_a, Parameter)
-        lattice_a.refine = False
+        model.get_param_by_path("structure.lattice.a").refine = False
 
         # Refine in stages - refining everything at once from the starting
         # values falls into a false minimum (Rwp ~40%)
-        irf = model.irf
 
         # 1. scale, wavelength, zero and background with the peak shape fixed
-        irf.refine_none()
+        model.irf.refine_none()
         model.refine(plot=True, verbose=False)
 
         # 2. + peak widths (Gaussian u, w and Lorentzian x, y)
-        irf.refine_all(keep_fixed=["v", "a"])
+        model.irf.refine_all(keep_fixed=["v", "a"])
         model.refine(plot=True, verbose=False)
 
         # 3. + FCJ asymmetry
-        irf.refine_all(keep_fixed=["v"])
+        model.irf.refine_all(keep_fixed=["v"])
 
         print(model.get_refinement_parameters())
 

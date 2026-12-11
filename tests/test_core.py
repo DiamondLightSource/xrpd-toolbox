@@ -339,4 +339,4 @@ def test_irf_width_parameters_are_bounded_non_negative():
     irf = FCJPseudoVoigt()
     for name in ["u", "w", "x", "y", "a"]:
         assert getattr(irf, name).bounds == [0, np.inf]
-    assert irf.v.bounds == [-np.inf, np.inf]
+    assert irf.get_param_by_path("v").bounds == [-np.inf, np.inf]

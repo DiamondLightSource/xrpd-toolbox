@@ -332,20 +332,20 @@ class RefinementBaseModel(XRPDBaseModel):
         which are set to refine.
 
         Names match the last part of the parameter path, eg. "u" matches irf.u"""
-        keep_refined = set(keep_refined or [])
+        refined_names = set(keep_refined or [])
 
         for name, param in self.iter_parameters():
-            param.refine = name[-1] in keep_refined
+            param.refine = name[-1] in refined_names
 
     def refine_all(self, keep_fixed: list[str] | None = None):
         """Refine every parameter, except those named in keep_fixed,
         which are fixed.
 
         Names match the last part of the parameter path, eg. "v" matches irf.v"""
-        keep_fixed = set(keep_fixed or [])
+        fixed_names = set(keep_fixed or [])
 
         for name, param in self.iter_parameters():
-            param.refine = name[-1] not in keep_fixed
+            param.refine = name[-1] not in fixed_names
 
 
 ModelDataVar = TypeVar("ModelDataVar", XYEData, ScatteringData)
@@ -462,7 +462,7 @@ def setup_plot(model: Model) -> PlotState:
             linestyle="none",
             marker="|",
             markersize=10,
-            color="green",
+            color="magenta",
             label="Peak positions",
         )
 

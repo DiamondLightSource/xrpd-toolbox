@@ -1,4 +1,17 @@
+"""Unit cell lattices for each crystal system.
+
+Each crystal system stores only its free (refinable) cell parameters, eg. a cubic
+lattice stores just a, a tetragonal one a and c. The full cell (a, b, c, alpha,
+beta, gamma) is derived from them by cell(), so symmetry constraints such as
+a = b = c hold by construction - there is nothing to keep in sync, and a saved
+lattice contains exactly its free parameters.
+"""
+
+from abc import abstractmethod
+from typing import Annotated, Any, Literal
+
 import numpy as np
+from pydantic import BeforeValidator, Field
 
 from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
@@ -12,39 +25,59 @@ class LatticeParameter(Parameter):
     bounds: list[float] = [MIN_POSSIBLE_LATTICE, np.inf]
 
 
+def _as_parameter(parameter_cls: type[Parameter]):
+    """Accept a number (or another Parameter) and store it as parameter_cls,
+    so every cell parameter of a lattice is refinable, even one given as a number"""
+
+    def convert(value: Any) -> Any:
+        if isinstance(value, parameter_cls):
+            return value
+        if isinstance(value, Parameter):
+            return parameter_cls(**value.model_dump())
+        if isinstance(value, (int, float, np.integer, np.floating)):
+            return parameter_cls(value=float(value))
+        return value  # eg. a dict from a saved file
+
+    return BeforeValidator(convert)
+
+
+# a cell length in Angstrom, given as a number or a Parameter and stored as a
+# LatticeParameter
+Length = Annotated[float | Parameter, _as_parameter(LatticeParameter)]
+# a cell angle in degrees, given as a number or a Parameter and stored as a Parameter
+Angle = Annotated[float | Parameter, _as_parameter(Parameter)]
+
+CellParameters = tuple[float, float, float, float, float, float]
+
+
 class Lattice(RefinementBaseModel):
-    """This decribes the assymetric unit cell lattice -
-    a, b, c refer to the length of the unit cell in Angstrom
-    alpha, beta, gamma are the angles of the unit cell in degreee"""
+    """A unit cell lattice. Subclasses (one per crystal system) hold only their
+    free parameters and implement cell().
 
-    a: Parameter | float  # in Angstrom
-    b: Parameter | float
-    c: Parameter | float
-    alpha: Parameter | float  # in degrees
-    beta: Parameter | float  # in degrees
-    gamma: Parameter | float  # in degrees
+    Lengths a, b, c in Angstrom; angles alpha, beta, gamma in degrees."""
 
-    @property
-    def alpha_radians(self):
-        return np.deg2rad(self.alpha)
+    @abstractmethod
+    def cell(self) -> CellParameters:
+        """(a, b, c, alpha, beta, gamma): lengths in Angstrom, angles in degrees"""
 
-    @property
-    def beta_radians(self):
-        return np.deg2rad(self.beta)
-
-    @property
-    def gamma_radians(self):
-        return np.deg2rad(self.gamma)
+    def cell_radians(self) -> CellParameters:
+        """(a, b, c, alpha, beta, gamma) with the angles in radians"""
+        a, b, c, alpha, beta, gamma = self.cell()
+        return (
+            a,
+            b,
+            c,
+            float(np.deg2rad(alpha)),
+            float(np.deg2rad(beta)),
+            float(np.deg2rad(gamma)),
+        )
 
     @property
     def matrix(self) -> np.ndarray:
         """
         Returns 3x3 lattice matrix (fractional → Cartesian)
         """
-        a, b, c = self.a, self.b, self.c
-        alpha = self.alpha_radians
-        beta = self.beta_radians
-        gamma = self.gamma_radians
+        a, b, c, alpha, beta, gamma = self.cell_radians()
 
         # lattice vectors
         a_vec = np.array([a, 0.0, 0.0])
@@ -60,181 +93,122 @@ class Lattice(RefinementBaseModel):
 
 
 class TriclinicLattice(Lattice):
-    """This is the most general case of the lattice
-    where a, b, c and alpha, beta, gamma can be any value"""
+    """The most general lattice: a, b, c, alpha, beta, gamma all independent"""
 
-    def __init__(
-        self,
-        a: float,
-        b: float,
-        c: float,
-        alpha: float,
-        beta: float,
-        gamma: float,
-        parameterise: bool = True,
-        **kwargs,
-    ):
-        a_param = LatticeParameter(value=a, refine=True)
-        b_param = LatticeParameter(value=b, refine=True)
-        c_param = LatticeParameter(value=c, refine=True)
+    lattice_type: Literal["triclinic"] = "triclinic"
+    a: Length
+    b: Length
+    c: Length
+    alpha: Angle
+    beta: Angle
+    gamma: Angle
 
-        alpha_param = Parameter(value=alpha, refine=True)
-        beta_param = Parameter(value=beta, refine=True)
-        gamma_param = Parameter(value=gamma, refine=True)
-
-        super().__init__(
-            a=a_param,
-            b=b_param,
-            c=c_param,
-            alpha=alpha_param,
-            beta=beta_param,
-            gamma=gamma_param,
+    def cell(self) -> CellParameters:
+        return (
+            float(self.a),
+            float(self.b),
+            float(self.c),
+            float(self.alpha),
+            float(self.beta),
+            float(self.gamma),
         )
 
 
 class MonoclinicLattice(Lattice):
-    """This is a special case of the lattice where alpha = gamma = 90"""
+    """alpha = gamma = 90"""
 
-    def __init__(
-        self,
-        a: float,
-        b: float,
-        c: float,
-        beta: float,
-        parameterise: bool = True,
-        **kwargs,
-    ):
-        a_param = LatticeParameter(value=a, refine=True)
-        b_param = LatticeParameter(value=b, refine=True)
-        c_param = LatticeParameter(value=c, refine=True)
+    lattice_type: Literal["monoclinic"] = "monoclinic"
+    a: Length
+    b: Length
+    c: Length
+    beta: Angle
 
-        beta_param = Parameter(value=beta, refine=True)
-
-        # right_angle = Parameter(value=90, refine=False)
-
-        super().__init__(
-            a=a_param,
-            b=b_param,
-            c=c_param,
-            alpha=90,
-            beta=beta_param,
-            gamma=90,
-        )
+    def cell(self) -> CellParameters:
+        return float(self.a), float(self.b), float(self.c), 90.0, float(self.beta), 90.0
 
 
 class OrthorhombicLattice(Lattice):
-    """This is a special case of the lattice
-    where alpha = beta = gamma = 90"""
+    """alpha = beta = gamma = 90"""
 
-    def __init__(
-        self, a: float, b: float, c: float, parameterise: bool = True, **kwargs
-    ):
-        a_param = LatticeParameter(value=a, refine=True)
-        b_param = LatticeParameter(value=b, refine=True)
-        c_param = LatticeParameter(value=c, refine=True)
+    lattice_type: Literal["orthorhombic"] = "orthorhombic"
+    a: Length
+    b: Length
+    c: Length
 
-        # right_angle = Parameter(value=90, refine=False)
-
-        super().__init__(
-            a=a_param,
-            b=b_param,
-            c=c_param,
-            alpha=90,
-            beta=90,
-            gamma=90,
-        )
+    def cell(self) -> CellParameters:
+        return float(self.a), float(self.b), float(self.c), 90.0, 90.0, 90.0
 
 
 class TetragonalLattice(Lattice):
-    """This is a special case of the lattice
-    where a = b and alpha = beta = gamma = 90"""
+    """a = b and alpha = beta = gamma = 90"""
 
-    def __init__(self, a: float, c: float, parameterise: bool = True, **kwargs):
-        a_param = LatticeParameter(value=a, refine=True)
-        c_param = LatticeParameter(value=c, refine=True)
+    lattice_type: Literal["tetragonal"] = "tetragonal"
+    a: Length
+    c: Length
 
-        # right_angle = Parameter(value=90, refine=False)
-
-        super().__init__(
-            a=a_param,
-            b=a_param,
-            c=c_param,
-            alpha=90,
-            beta=90,
-            gamma=90,
-        )
+    def cell(self) -> CellParameters:
+        a = float(self.a)
+        return a, a, float(self.c), 90.0, 90.0, 90.0
 
 
 class TrigonalLattice(Lattice):
-    """This is a special case of the lattice
-    where a = b and alpha = beta = 90 and gamma = 120"""
+    """a = b and alpha = beta = 90, gamma = 120 (hexagonal axes)"""
 
-    def __init__(self, a: float, c: float, parameterise: bool = True, **kwargs):
-        a_param = LatticeParameter(value=a, refine=True)
-        c_param = LatticeParameter(value=c, refine=True)
-        # right_angle = Parameter(value=90, refine=False)
-        # one_twenty_angle = Parameter(value=120, refine=False)
+    lattice_type: Literal["trigonal"] = "trigonal"
+    a: Length
+    c: Length
 
-        super().__init__(
-            a=a_param,
-            b=a_param,
-            c=c_param,
-            alpha=90,
-            beta=90,
-            gamma=120,
-        )
+    def cell(self) -> CellParameters:
+        a = float(self.a)
+        return a, a, float(self.c), 90.0, 90.0, 120.0
 
 
 class HexagonalLattice(Lattice):
-    """This is a special case of the lattice
-    where a = b and gamma = 120 and alpha = beta = 90"""
+    """a = b and alpha = beta = 90, gamma = 120"""
 
-    def __init__(self, a: float, c: float, parameterise: bool = True, **kwargs):
-        a_param = LatticeParameter(value=a, refine=True)
-        c_param = LatticeParameter(value=c, refine=True)
-        # right_angle = Parameter(value=90, refine=False)
-        # one_twenty_angle = Parameter(value=120, refine=False)
+    lattice_type: Literal["hexagonal"] = "hexagonal"
+    a: Length
+    c: Length
 
-        super().__init__(
-            a=a_param,
-            b=a_param,
-            c=c_param,
-            alpha=90,
-            beta=90,
-            gamma=120,
-        )
+    def cell(self) -> CellParameters:
+        a = float(self.a)
+        return a, a, float(self.c), 90.0, 90.0, 120.0
 
 
 class RhombohedralLattice(Lattice):
-    """This is a special case of the lattice
-    where a = b = c and alpha = beta = gamma"""
+    """a = b = c and alpha = beta = gamma (rhombohedral axes)"""
 
-    def __init__(self, a: float, alpha: float, parameterise: bool = True, **kwargs):
-        a_param = LatticeParameter(value=a, refine=True)
-        alpha_param = Parameter(value=alpha, refine=True)
+    lattice_type: Literal["rhombohedral"] = "rhombohedral"
+    a: Length
+    alpha: Angle
 
-        super().__init__(
-            a=a_param,
-            b=a_param,
-            c=a_param,
-            alpha=alpha_param,
-            beta=alpha_param,
-            gamma=alpha_param,
-        )
+    def cell(self) -> CellParameters:
+        a, alpha = float(self.a), float(self.alpha)
+        return a, a, a, alpha, alpha, alpha
 
 
 class CubicLattice(Lattice):
-    def __init__(self, a: float, parameterise: bool = True, **kwargs):
-        a_param = LatticeParameter(value=a, refine=True)
+    """a = b = c and alpha = beta = gamma = 90"""
 
-        super().__init__(
-            a=a_param,
-            b=a_param,
-            c=a_param,
-            alpha=90,
-            beta=90,
-            gamma=90,
-        )
+    lattice_type: Literal["cubic"] = "cubic"
+    a: Length
+
+    def cell(self) -> CellParameters:
+        a = float(self.a)
+        return a, a, a, 90.0, 90.0, 90.0
+
+
+LatticeType = Annotated[
+    TriclinicLattice
+    | MonoclinicLattice
+    | OrthorhombicLattice
+    | TetragonalLattice
+    | TrigonalLattice
+    | HexagonalLattice
+    | RhombohedralLattice
+    | CubicLattice,
+    Field(discriminator="lattice_type"),
+]
 
 
 def crystal_lattice_factory(crystal_class: str):
@@ -260,26 +234,5 @@ def crystal_lattice_factory(crystal_class: str):
         raise ValueError(f"{crystal_class} unknown")
 
 
-# if __name__ == "__main__":
-#     cl = CubicLattice(a=5)
-#     # cl.parameterise()
-
-#     print(cl)
-
-#     params = cl.get_refinement_parameters()
-
-#     print(params)
-
-#     params["a"] = 5.5
-
-#     cl.set_refinement_parameters(params)
-
-#     print(cl)
-
-#     model_dict = cl.model_dump()
-
-#     # print(cl.get_refinable_parameters())
-
-#     cl2 = Lattice.model_validate(model_dict)
-
-#     print(cl2)
+if __name__ == "__main__":
+    CubicLattice(a=5.4)

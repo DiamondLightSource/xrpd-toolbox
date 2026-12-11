@@ -86,3 +86,34 @@ def test_refine_silicon_save_reload_and_refine_again(tmp_path: Path):
     refine_model(loaded_refinement)
 
     assert rwp(loaded_refinement) <= refined_rwp + 1e-6
+
+
+@pytest.mark.skipif(
+    not DATA_FILE.exists(),
+    reason="Test data file not available (expected in local dev environment)",
+)
+def test_profile_is_stored_and_saved(tmp_path: Path):
+    data = ScatteringData.from_xye(
+        DATA_FILE, x_unit="tth", data_type="xray", wavelength=0.8266
+    ).trim_data(x_min=5)
+    model = ReitveldRefinement(
+        data=data,
+        background=LinearInterpolationBackground.estimate(data.x, data.y),
+        structure=Structure.load_from_cif(CIF_DIR / "Si.cif"),
+    )
+    assert model.profile is None
+    assert model.rwp == np.inf
+
+    y_calc = model.calculate_profile()
+    assert model.profile is not None
+    np.testing.assert_array_equal(model.profile.intensity, y_calc)
+    assert len(model.profile.reflections) > 0
+    peak_positions = model.peak_positions()
+    assert peak_positions is not None
+    assert np.all((peak_positions >= data.x.min()) & (peak_positions <= data.x.max()))
+
+    saved = tmp_path / "model.json"
+    model.save(saved)
+    reloaded = ReitveldRefinement.load(saved)
+    assert reloaded.profile is not None
+    np.testing.assert_allclose(reloaded.profile.intensity, y_calc)
