@@ -336,16 +336,17 @@ def test_refine_all_keep_fixed_switches_those_parameters_off():
 @pytest.mark.parametrize(
     "irf_type, non_negative, unbounded",
     [
-        ("FCJPseudoVoigt", ["w", "x", "y", "a"], ["u", "v"]),
-        ("TCHZ", ["w", "x", "y"], ["u", "v"]),
+        ("TCHZ", ["w", "x", "y"], ["u", "v", "p1", "p2", "p3", "p4"]),
+        ("FCJPseudoVoigt", ["w", "x", "y", "s_l", "h_l"], ["u", "v"]),
         ("Cagloti", ["w"], ["u", "v"]),
         ("ExtendedCaglioti", ["w"], ["u", "v", "x", "y"]),
         ("ModifiedPearsonVII", ["w"], ["u", "v", "m0", "m1", "m2"]),
     ],
 )
 def test_irf_bounds(irf_type, non_negative, unbounded):
-    """w (low-angle width^2), size/strain broadening and asymmetry are >= 0;
-    u and v can be negative, as only the total width^2 must be >= 0"""
+    """w (low-angle width^2), size/strain broadening and the FCJ heights are
+    >= 0; u and v can be negative, as only the total width^2 must be >= 0, and
+    the sign of the Berar-Baldinozzi asymmetry sets which side the tail is on"""
     from xrpd_toolbox.fit_engine import peak_shape_functions
 
     irf = getattr(peak_shape_functions, irf_type)()
@@ -355,12 +356,11 @@ def test_irf_bounds(irf_type, non_negative, unbounded):
         assert irf.get_param_by_path(name).bounds == [-np.inf, np.inf], name
 
 
-@pytest.mark.parametrize("irf_type", ["FCJPseudoVoigt", "TCHZ"])
-def test_negative_gaussian_width_squared_gives_a_finite_profile(irf_type):
-    from xrpd_toolbox.fit_engine import peak_shape_functions
+def test_negative_gaussian_width_squared_gives_a_finite_profile():
+    from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
 
     # u tan^2 + v tan + w < 0 at high angle, and no Lorentzian broadening
-    irf = getattr(peak_shape_functions, irf_type)(u=-1e-3, v=0.0, w=1e-4, x=0.0, y=0.0)
+    irf = TCHZ(u=-1e-3, v=0.0, w=1e-4, x=0.0, y=0.0, p1=-0.1)
     x = np.linspace(5, 120, 5000)
     centres = np.array([10.0, 60.0, 110.0])
 

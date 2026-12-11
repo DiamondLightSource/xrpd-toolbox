@@ -64,6 +64,24 @@ class ReitveldRefinement(Model[ScatteringData]):
 
     phases: Phases
     zero_offset: int | float | Parameter = Parameter(value=0, bounds=[-10, 10])
+
+    # peak shifts (degrees) from a capillary displaced from the diffractometer
+    # centre: perpendicular to the beam shifts peaks by
+    # displacement_perpendicular * cos(2theta), along the beam by
+    # displacement_parallel * sin(2theta). They also absorb smooth errors in
+    # the detector angle calibration. Strongly correlated with zero_offset and
+    # the wavelength, so fixed by default.
+    displacement_perpendicular: float | Parameter = Parameter(value=0, refine=False)
+    displacement_parallel: float | Parameter = Parameter(value=0, refine=False)
+
+    # fraction of the x-ray beam polarised perpendicular to the scattering
+    # plane: 0.5 for a laboratory source, ~1 for a synchrotron with a vertical
+    # scattering plane (eg. I11). Ignored for neutrons
+    polarisation: float | Parameter = Parameter(value=0.95, refine=False, bounds=[0, 1])
+    # absorption of a capillary sample, mu * R (0 for none). The formula
+    # (see capillary_absorption) is accurate up to ~1
+    mu_r: float | Parameter = Parameter(value=0, refine=False, bounds=[0, 1.5])
+
     irf: IntrumentResolutionFunction = Field(default=FCJPseudoVoigt())
     background: np.ndarray | float | int | BackgroundType | Parameter = Parameter(
         value=0
@@ -135,7 +153,17 @@ class ReitveldRefinement(Model[ScatteringData]):
         """One phase's unscaled peak intensity at each data x, and its
         reflections inside the data range."""
         hkl, _, peak_centres_tthdeg, intensity = structure.calculate_reflections(
-            float(self.data.wavelength)
+            float(self.data.wavelength),
+            radiation=self.data.data_type,
+            polarisation=float(self.polarisation),
+            mu_r=float(self.mu_r),
+        )
+
+        two_theta = np.radians(peak_centres_tthdeg)
+        peak_centres_tthdeg = (
+            peak_centres_tthdeg
+            + float(self.displacement_perpendicular) * np.cos(two_theta)
+            + float(self.displacement_parallel) * np.sin(two_theta)
         )
 
         zero_offset = float(self.zero_offset)
@@ -323,7 +351,12 @@ if __name__ == "__main__":
         background = ChebyshevBackground.estimate(data.x, data.y, degree=12)
 
         model = ReitveldRefinement(
-            data=data, background=background, phases=Phases.from_cif(cif_filepath)
+            data=data,
+            background=background,
+            phases=Phases.from_cif(cif_filepath),
+            # I11 scatters in the vertical plane, perpendicular to the
+            # (horizontal) polarisation of the synchrotron beam
+            polarisation=Parameter(value=1.0, refine=False, bounds=[0, 1]),
         )
 
         # Si is the wavelength standard: for a cubic cell the peak positions only
@@ -340,11 +373,19 @@ if __name__ == "__main__":
         model.refine(plot=True, verbose=False)
 
         # 2. + peak widths (Gaussian u, w and Lorentzian x, y)
-        model.irf.refine_all(keep_fixed=["v", "a"])
+        model.irf.refine_none(keep_refined=["u", "w", "x", "y"])
         model.refine(plot=True, verbose=False)
 
-        # 3. + FCJ asymmetry
-        model.irf.refine_all(keep_fixed=["v"])
+        # 3. + axial divergence asymmetry (S/L; H/L is fixed as the two are
+        # strongly correlated), sample displacement and the Si displacement
+        # parameter.
+        # The MYTHEN angle calibration is known to be imperfect, and the
+        # displacement terms also absorb that (so the refined wavelength is
+        # only as good as the calibration)
+        model.irf.refine_none(keep_refined=["u", "w", "x", "y", "s_l"])
+        model.get_param_by_path("displacement_perpendicular").refine = True
+        model.get_param_by_path("displacement_parallel").refine = True
+        model.phases[0].structure.atoms.b_iso[0].refine = True
 
         print(model.get_refinement_parameters())
 
@@ -364,10 +405,3 @@ if __name__ == "__main__":
 
     model = test_refine_silicon()
     # test_load_refinement_and_refine()
-
-    # two_theta = np.linspace(1, 70, 1000)
-
-    # width = FCJPseudoVoigt().calculate_peak_widths(two_theta)[0]
-
-    # plt.plot(two_theta, width)
-    # plt.show()

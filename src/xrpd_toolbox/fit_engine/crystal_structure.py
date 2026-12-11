@@ -36,8 +36,9 @@ from xrpd_toolbox.fit_engine.fitting_core import (
     RefinementBaseModel,
 )
 from xrpd_toolbox.fit_engine.intensity_corrections import (
-    absorption_correction,
-    lorentz_polarisation,
+    capillary_absorption,
+    lorentz_factor,
+    polarisation_factor,
 )
 from xrpd_toolbox.fit_engine.lattice import (
     LatticeType,
@@ -91,7 +92,7 @@ def apply_symmetry_operations_to_atoms(
 
     positions = positions.reshape(-1, 3)
     occupancies = np.tile(asymmetric_atoms.occupancies, len(rotations))
-    b_iso = np.tile(asymmetric_atoms.b_iso, len(rotations))
+    b_iso = np.tile(np.asarray(asymmetric_atoms.b_iso, dtype=float), len(rotations))
     elements = np.tile(asymmetric_atoms.elements, len(rotations))
     atom_index = np.tile(np.arange(len(asymmetric_atoms.xyz)), len(rotations))
 
@@ -162,7 +163,7 @@ class Structure(RefinementBaseModel):
     @property
     def b_iso_array(self):
         # b_iso_array = np.array([a.b_iso for a in self.atoms])  # (N_atoms,)
-        return self.atoms.b_iso
+        return np.asarray(self.atoms.b_iso, dtype=float)
 
     # @cached_property
     @property
@@ -241,8 +242,15 @@ class Structure(RefinementBaseModel):
         mode: CrystalType = "powder",
         radiation: DataType = "xray",
         multiplicity_method: bool = False,
+        polarisation: float = 0.5,
+        mu_r: float = 0.0,
     ) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
-        """calculates peaks"""
+        """The reflections: hkl, |F|, two theta (degrees) and intensity.
+
+        polarisation is the fraction of the beam polarised perpendicular to
+        the scattering plane (0.5 unpolarised, see polarisation_factor), used
+        for x-rays only. mu_r is the absorption of a capillary sample (see
+        capillary_absorption), 0 for none."""
 
         reciprocal_lattice_matrix = self.reciprocal_lattice_matrix()
         rotations, translations = self.get_symmetry_operations()
@@ -327,12 +335,13 @@ class Structure(RefinementBaseModel):
 
         # intensity = np.ones_like(intensity)  # normalise to max 1
 
-        abs_corr = absorption_correction(theta, 0.1, 0.1)
-        intensity = intensity * abs_corr
+        intensity = intensity * capillary_absorption(theta, mu_r)
 
         if mode == "powder":
-            lp_factor = lorentz_polarisation(theta, 0.9)  # 0 for unpolarized
-            intensity = intensity * lp_factor
+            intensity = intensity * lorentz_factor(theta)
+
+        if radiation in ("xray", "lab-xray"):
+            intensity = intensity * polarisation_factor(theta, polarisation)
 
         peak_centres_tthdeg, intensity, hkl = merge_peaks(
             peak_centres_tthdeg, intensity, hkl

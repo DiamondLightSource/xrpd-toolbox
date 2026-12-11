@@ -1,5 +1,7 @@
+import math
 from abc import abstractmethod
 from collections.abc import Callable
+from functools import cache
 from typing import Annotated, Literal
 
 import numpy as np
@@ -106,10 +108,56 @@ class IRF(RefinementBaseModel):
         )
 
 
+# Peak shapes all have unit area, so a reflection's intensity is its integrated
+# intensity, whatever its width or shape
+
+
 def gaussian_shape(dx: np.ndarray, fwhm: float) -> np.ndarray:
-    """Gaussian of unit height"""
+    """Gaussian of unit area"""
     sigma = fwhm / (2 * np.sqrt(2 * np.log(2)))
-    return np.exp(-(dx**2) / (2 * sigma**2))
+    return np.exp(-(dx**2) / (2 * sigma**2)) / (sigma * np.sqrt(2 * np.pi))
+
+
+def lorentzian_shape(dx: np.ndarray, fwhm: float) -> np.ndarray:
+    """Lorentzian of unit area"""
+    gamma = fwhm / 2.0
+    return gamma / (np.pi * (dx**2 + gamma**2))
+
+
+def pseudo_voigt_shape(dx: np.ndarray, fwhm: float, eta: float) -> np.ndarray:
+    """Pseudo-Voigt of unit area: eta * Lorentzian + (1 - eta) * Gaussian"""
+    return eta * lorentzian_shape(dx, fwhm) + (1 - eta) * gaussian_shape(dx, fwhm)
+
+
+def berar_baldinozzi_asymmetry(
+    dx: np.ndarray,
+    fwhm: float,
+    two_theta: float,
+    p1: float,
+    p2: float,
+    p3: float,
+    p4: float,
+) -> np.ndarray:
+    """Berar-Baldinozzi asymmetry (J. Appl. Cryst. 26, 128 (1993)): the factor
+    a symmetric peak is multiplied by,
+
+        1 + (p1 Fa(z) + p2 Fb(z)) / tan(theta) + (p3 Fa(z) + p4 Fb(z)) / tan(2theta)
+
+    with z = dx / fwhm, Fa(z) = 2z exp(-z^2), Fb(z) = 2(2z^2 - 3) Fa(z).
+    Fa and Fb are odd, so the peak area is unchanged. Axial divergence makes
+    low-angle peaks asymmetric (a tail to low angle below 90 degrees 2theta,
+    p1 < 0), which the 1/tan terms make fade with angle."""
+    z = dx / fwhm
+    fa = 2 * z * np.exp(-(z**2))
+    fb = 2 * (2 * z**2 - 3) * fa
+
+    theta = np.radians(two_theta / 2)
+
+    return (
+        1
+        + (p1 * fa + p2 * fb) / np.tan(theta)
+        + (p3 * fa + p4 * fb) / np.tan(2 * theta)
+    )
 
 
 def sum_windowed_peaks(
@@ -122,7 +170,7 @@ def sum_windowed_peaks(
 ) -> np.ndarray:
     """Sum peaks, each calculated only within wdt * fwhm of its centre.
 
-    shape(dx, i) gives the unit-height shape of peak i at dx = x - centre."""
+    shape(dx, i) gives the unit-area shape of peak i at dx = x - centre."""
     y = np.zeros_like(x, dtype=float)
 
     for i, centre in enumerate(peak_centres):
@@ -226,10 +274,10 @@ def tchz_eta(hg, hl, h):
     return 1.36603 * r - 0.47719 * r**2 + 0.11116 * r**3
 
 
-class TCHZ(IRF):
-    """Thompson–Cox–Hastings pseudo-Voigt"""
-
-    irf_type: Literal["TCHZ"] = "TCHZ"
+class ThompsonCoxHastingsWidths(IRF):
+    """Pseudo-Voigt peaks whose Gaussian and Lorentzian widths are combined
+    as Thompson, Cox & Hastings (J. Appl. Cryst. 20, 79 (1987)). Subclasses
+    add the asymmetry."""
 
     # Gaussian FWHM^2 = u tan^2(theta) + v tan(theta) + w (Caglioti). u and v
     # can be negative (v usually is); only the total must be >= 0, which
@@ -244,34 +292,28 @@ class TCHZ(IRF):
     y: float | Parameter = Field(default=Parameter(value=0.01, bounds=[0, np.inf]))
 
     def calculate_peak_widths(self, peak_centres: np.ndarray):
-        hg = caglioti_fwhm(
-            peak_centres,
-            float(self.u),
-            float(self.v),
-            float(self.w),
-        )
-
-        hl = lorentzian_fwhm(
-            peak_centres,
-            float(self.x),
-            float(self.y),
-        )
+        """FWHM and Lorentzian fraction eta of each peak"""
+        hg = caglioti_fwhm(peak_centres, float(self.u), float(self.v), float(self.w))
+        hl = lorentzian_fwhm(peak_centres, float(self.x), float(self.y))
 
         fwhm = np.maximum(tchz_combine_fwhm(hg, hl), MIN_FWHM)
         eta = tchz_eta(hg, hl, fwhm)
 
         return fwhm, eta
 
-    def calculate_shape(self, x: np.ndarray, centre: float, fwhm: float, eta: float):
-        sigma = fwhm / (2 * np.sqrt(2 * np.log(2)))
-        gamma = fwhm / 2.0
 
-        dx = x - centre
+class TCHZ(ThompsonCoxHastingsWidths):
+    """Thompson-Cox-Hastings pseudo-Voigt with Berar-Baldinozzi asymmetry
+    (as FullProf's profile 7)"""
 
-        gauss = np.exp(-(dx**2) / (2 * sigma**2))
-        lorentz = gamma**2 / (dx**2 + gamma**2)
+    irf_type: Literal["TCHZ"] = "TCHZ"
 
-        return eta * lorentz + (1 - eta) * gauss
+    # asymmetry, see berar_baldinozzi_asymmetry. 0 is a symmetric peak; the
+    # sign sets which side the tail is on, so they are unbounded
+    p1: float | Parameter = Field(default=Parameter(value=0.0))
+    p2: float | Parameter = Field(default=Parameter(value=0.0))
+    p3: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
+    p4: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
 
     def calculate_profile(
         self,
@@ -279,29 +321,127 @@ class TCHZ(IRF):
         peak_centres: np.ndarray,
         peak_intensities: np.ndarray,
     ) -> np.ndarray:
+        fwhm, eta = self.calculate_peak_widths(peak_centres)
+        p1, p2, p3, p4 = (float(p) for p in (self.p1, self.p2, self.p3, self.p4))
+        symmetric = p1 == p2 == p3 == p4 == 0
+
+        def shape(dx: np.ndarray, i: int) -> np.ndarray:
+            peak = pseudo_voigt_shape(dx, fwhm[i], eta[i])
+            if symmetric:
+                return peak
+            return peak * berar_baldinozzi_asymmetry(
+                dx, fwhm[i], peak_centres[i], p1, p2, p3, p4
+            )
+
+        return sum_windowed_peaks(
+            x, peak_centres, peak_intensities, fwhm, float(self.wdt), shape
+        )
+
+
+@cache
+def _gauss_legendre(n: int) -> tuple[np.ndarray, np.ndarray]:
+    return np.polynomial.legendre.leggauss(n)
+
+
+def fcj_axial_divergence(
+    two_theta: float, fwhm: float, s_l: float, h_l: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Axial divergence of Finger, Cox & Jephcoat (J. Appl. Cryst. 27, 892
+    (1994)) as a quadrature: a symmetric peak at two_theta becomes
+    sum_k weights[k] * peak(x - offsets[k]) (offsets in degrees, weights
+    summing to 1, so the area is unchanged).
+
+    s_l and h_l are the sample and detector half-heights over the
+    diffractometer radius. Below 90 degrees 2theta intensity is spread to
+    lower angles (from 2phi_min up to 2theta, the Bragg angle), above it to
+    higher angles, and the spread shrinks to nothing at 90 degrees.
+
+    The FCJ weight has an integrable 1 / sqrt singularity at the Bragg angle;
+    integrating over u, with offset = u^2, removes it, so Gauss-Legendre
+    quadrature in u converges quickly."""
+    # above 90 degrees the asymmetry mirrors to the high-angle side
+    if two_theta > 90:
+        effective_two_theta, side = 180.0 - two_theta, 1.0
+    else:
+        effective_two_theta, side = two_theta, -1.0
+
+    cos_2theta = np.cos(np.radians(effective_two_theta))
+
+    def two_phi_where(cos_scale: float) -> float:
+        return float(np.degrees(np.arccos(min(cos_2theta * cos_scale, 1.0))))
+
+    two_phi_min = two_phi_where(np.sqrt(1 + (h_l + s_l) ** 2))
+    max_offset = effective_two_theta - two_phi_min
+
+    if s_l + h_l <= 0 or max_offset < 1e-3 * fwhm:
+        return np.zeros(1), np.ones(1)
+
+    # enough points to sample the spread finely compared with the peak width
+    n = int(np.clip(np.ceil(4 * max_offset / fwhm) + 4, 8, 64))
+    nodes, node_weights = _gauss_legendre(n)
+
+    u = np.sqrt(max_offset) * (nodes + 1) / 2
+    du = np.sqrt(max_offset) / 2 * node_weights
+    offset = u**2
+    cos_2phi = np.cos(np.radians(effective_two_theta - offset))
+
+    # h: the height (over L) on the detector that scatters at 2phi
+    h = np.sqrt(np.maximum(cos_2phi**2 / cos_2theta**2 - 1, 0))
+
+    # FCJ eq. 7, divided by min(H, S): 2 near the Bragg angle, falling to 0
+    # at 2phi_min. With S or H = 0 the first region is empty
+    smaller = min(s_l, h_l)
+    beyond_inflection = h > abs(h_l - s_l)
+    if smaller > 0:
+        weight = np.where(beyond_inflection, (h_l + s_l - h) / smaller, 2.0)
+    else:
+        weight = np.where(beyond_inflection, 0.0, 2.0)
+    weight = np.maximum(weight, 0.0) / (h * cos_2phi)
+
+    weights = weight * 2 * u * du  # d(offset) = 2u du
+    return side * offset, weights / np.sum(weights)
+
+
+class FCJPseudoVoigt(ThompsonCoxHastingsWidths):
+    """Thompson-Cox-Hastings pseudo-Voigt with Finger-Cox-Jephcoat axial
+    divergence asymmetry (as GSAS-II's constant wavelength profile)"""
+
+    irf_type: Literal["FCJ"] = "FCJ"
+
+    # sample and detector half-heights over the diffractometer radius. They
+    # set the axial divergence: 0 is a symmetric peak. Strongly correlated
+    # with each other, so h_l is fixed by default
+    s_l: float | Parameter = Field(default=Parameter(value=0.005, bounds=[0, np.inf]))
+    h_l: float | Parameter = Field(
+        default=Parameter(value=0.005, refine=False, bounds=[0, np.inf])
+    )
+
+    def calculate_profile(
+        self,
+        x: np.ndarray,
+        peak_centres: np.ndarray,
+        peak_intensities: np.ndarray,
+    ) -> np.ndarray:
+        fwhm, eta = self.calculate_peak_widths(peak_centres)
+        s_l, h_l = float(self.s_l), float(self.h_l)
+        wdt = float(self.wdt)
+
         y = np.zeros_like(x, dtype=float)
 
-        fwhm, eta = self.calculate_peak_widths(peak_centres)
-
         for i, centre in enumerate(peak_centres):
-            w = fwhm[i]
+            offsets, weights = fcj_axial_divergence(centre, fwhm[i], s_l, h_l)
 
-            start = np.searchsorted(x, centre - self.wdt * w)
-            end = np.searchsorted(x, centre + self.wdt * w, side="right")
-
+            start = np.searchsorted(x, centre + offsets.min() - wdt * fwhm[i])
+            end = np.searchsorted(
+                x, centre + offsets.max() + wdt * fwhm[i], side="right"
+            )
             if end <= start:
                 continue
 
-            xi = x[start:end]
-
-            peak = self.calculate_shape(
-                xi,
-                centre,
-                w,
-                eta[i],
-            )
-
-            y[start:end] += peak_intensities[i] * peak
+            dx = x[start:end] - centre
+            # the symmetric peak at each offset, weighted: (n_offsets, n_x)
+            peaks = pseudo_voigt_shape(dx[None, :] - offsets[:, None], fwhm[i], eta[i])
+            y[start:end] += peak_intensities[i] * (weights @ peaks)
 
         return y
 
@@ -311,9 +451,11 @@ MIN_PEARSON_EXPONENT = 0.6
 
 
 def pearson_vii_shape(dx: np.ndarray, fwhm: float, m: float) -> np.ndarray:
-    """Pearson VII of unit height: m = 1 is a Lorentzian, m -> inf a Gaussian"""
+    """Pearson VII of unit area: m = 1 is a Lorentzian, m -> inf a Gaussian"""
     gamma = fwhm / (2 * np.sqrt(2 ** (1.0 / m) - 1))
-    return (1.0 + (dx / gamma) ** 2) ** (-m)
+    # integral of (1 + (dx/gamma)^2)^-m is gamma sqrt(pi) Gamma(m - 1/2) / Gamma(m)
+    area = gamma * np.sqrt(np.pi) * np.exp(math.lgamma(m - 0.5) - math.lgamma(m))
+    return (1.0 + (dx / gamma) ** 2) ** (-m) / area
 
 
 class ModifiedPearsonVII(IRF):
@@ -366,96 +508,7 @@ class ModifiedPearsonVII(IRF):
         )
 
 
-class FCJPseudoVoigt(IRF):
-    """
-    Finger–Cox–Jephcoat asymmetric pseudo-Voigt (practical approximation)
-
-    Uses:
-    - pseudo-Voigt core
-    - exponential tailing asymmetry (axial divergence model)
-    """
-
-    irf_type: Literal["FCJ_PV"] = "FCJ_PV"
-
-    # Gaussian FWHM^2 = u tan^2(theta) + v tan(theta) + w (Caglioti). u and v
-    # can be negative (v usually is); only the total must be >= 0, which
-    # caglioti_fwhm enforces. w is the width^2 as theta -> 0, so is >= 0
-    u: float | Parameter = Field(default=Parameter(value=0.002))
-    v: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    w: float | Parameter = Field(default=Parameter(value=0.0006, bounds=[0, np.inf]))
-
-    # Lorentzian FWHM = x / cos(theta) + y tan(theta): size and strain
-    # broadening, each of which can only add width
-    x: float | Parameter = Field(default=Parameter(value=0.003, bounds=[0, np.inf]))
-    y: float | Parameter = Field(default=Parameter(value=0.01, bounds=[0, np.inf]))
-
-    # FCJ asymmetry: an exp(-a dx) tail, which only decays for a >= 0
-    a: float | Parameter = Field(default=Parameter(value=0.0, bounds=[0, np.inf]))
-
-    def calculate_peak_widths(self, peak_centres: np.ndarray):
-        hg = caglioti_fwhm(peak_centres, float(self.u), float(self.v), float(self.w))
-        hl = lorentzian_fwhm(peak_centres, float(self.x), float(self.y))
-
-        fwhm = np.maximum(tchz_combine_fwhm(hg, hl), MIN_FWHM)
-        eta = tchz_eta(hg, hl, fwhm)
-
-        return fwhm, eta
-
-    def calculate_shape(self, x, centre, fwhm, eta, alpha):
-        dx = x - centre
-
-        sigma = fwhm / (2 * np.sqrt(2 * np.log(2)))
-        gamma = fwhm / 2.0
-
-        # symmetric components
-        gauss = np.exp(-(dx**2) / (2 * sigma**2))
-        lorentz = gamma**2 / (dx**2 + gamma**2)
-
-        pv = eta * lorentz + (1 - eta) * gauss
-
-        # FCJ asymmetry: exponential right-hand tailing
-        # (common diffraction approximation)
-        asym = np.exp(-alpha * np.clip(dx, 0, None))
-
-        return pv * asym
-
-    def calculate_profile(
-        self,
-        x: np.ndarray,
-        peak_centres: np.ndarray,
-        peak_intensities: np.ndarray,
-    ) -> np.ndarray:
-        y = np.zeros_like(x, dtype=float)
-
-        fwhm, eta = self.calculate_peak_widths(peak_centres)
-
-        alpha = float(self.a)
-
-        for i, centre in enumerate(peak_centres):
-            w = fwhm[i]
-
-            start = np.searchsorted(x, centre - self.wdt * w)
-            end = np.searchsorted(x, centre + self.wdt * w, side="right")
-
-            if end <= start:
-                continue
-
-            xi = x[start:end]
-
-            peak = self.calculate_shape(
-                xi,
-                centre,
-                w,
-                eta[i],
-                alpha,
-            )
-
-            y[start:end] += peak_intensities[i] * peak
-
-        return y
-
-
 IntrumentResolutionFunction = Annotated[
-    Cagloti | ExtendedCaglioti | TCHZ | ModifiedPearsonVII | FCJPseudoVoigt,
+    Cagloti | ExtendedCaglioti | TCHZ | FCJPseudoVoigt | ModifiedPearsonVII,
     Field(discriminator="irf_type"),
 ]

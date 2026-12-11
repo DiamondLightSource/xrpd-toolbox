@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import Parameter
+from xrpd_toolbox.core import Parameter, ParameterArray
 from xrpd_toolbox.fit_engine.crystal_structure import Phase, Phases
 from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
 
@@ -135,7 +135,7 @@ def test_mixed_occupancy_site_keeps_both_elements():
     atoms.labels = np.array(["Si1", "Ge1"])
     atoms.elements = np.array(["Si", "Ge"])
     atoms.xyz = np.vstack([atoms.xyz, atoms.xyz])
-    atoms.b_iso = np.concatenate([atoms.b_iso, atoms.b_iso])
+    atoms.b_iso = ParameterArray.from_array(np.concatenate([atoms.b_iso, atoms.b_iso]))
     atoms.occupancies = np.array([0.5, 0.5])
 
     assert structure.cell_mass == pytest.approx(8 * 0.5 * (28.0855 + 72.630), rel=1e-3)

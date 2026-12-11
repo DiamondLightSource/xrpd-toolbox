@@ -1,74 +1,49 @@
-"""Geometric corrections applied to reflection intensities:
-Lorentz-polarisation and absorption."""
+"""Corrections applied to reflection intensities that depend on the instrument
+and sample rather than the crystal structure: Lorentz, polarisation and
+absorption."""
 
 import numpy as np
 
-# from numba import njit
 
+def lorentz_factor(theta: np.ndarray) -> np.ndarray:
+    """Lorentz factor for powder (Debye-Scherrer) diffraction, theta in radians:
 
-# @njit()
-def absorption_correction(
-    theta: np.ndarray,
-    mu: float,
-    radius: float,
-) -> np.ndarray:
+    L = 1 / (sin^2(theta) cos(theta))
     """
-    Debye–Scherrer absorption correction (capillary geometry).
+    return 1.0 / (np.sin(theta) ** 2 * np.cos(theta))
 
-    Parameters
-    ----------
-    theta : np.ndarray
-        Bragg angle in radians
-    mu : float
-        Linear absorption coefficient (1 / length)
-    radius : float
-        Capillary radius (same length units as mu^-1)
 
-    Returns
-    -------
-    np.ndarray
-        Absorption correction factor
+def polarisation_factor(theta: np.ndarray, polarisation: float) -> np.ndarray:
+    """X-ray polarisation factor, theta in radians:
+
+        P = K + (1 - K) cos^2(2 theta)
+
+    K is the fraction of the beam polarised perpendicular to the scattering
+    plane:
+        K = 0.5: unpolarised (laboratory tube), P = (1 + cos^2(2 theta)) / 2
+        K ~ 1:   synchrotron beam (polarised in the horizontal plane) with a
+                 diffractometer scattering in the vertical plane, eg. I11
+        K ~ 0:   synchrotron beam with a horizontal scattering plane
     """
-    x = 2.0 * mu * radius / np.sin(theta)
-    return (1.0 - np.exp(-x)) / x
+    return polarisation + (1.0 - polarisation) * np.cos(2 * theta) ** 2
 
 
-# @njit
-def lorentz_polarisation(
-    theta: np.ndarray,
-    polarisation: float | int = 0.0,
-    azimuth: float | int | None = None,
-) -> np.ndarray:
+def lorentz_polarisation(theta: np.ndarray, polarisation: float = 0.5) -> np.ndarray:
+    """Lorentz factor times polarisation factor, theta in radians.
+    See polarisation_factor for the meaning of polarisation."""
+    return lorentz_factor(theta) * polarisation_factor(theta, polarisation)
+
+
+def capillary_absorption(theta: np.ndarray, mu_r: float) -> np.ndarray:
+    """Transmission of a cylindrical (capillary, Debye-Scherrer) sample of
+    radius R and linear absorption coefficient mu, theta in radians:
+
+        A = exp(-(1.7133 - 0.0368 sin^2 theta) muR
+                + (0.0927 + 0.375 sin^2 theta) muR^2)
+
+    (Hewat, Acta Cryst. A35, 248 (1979)), accurate for muR up to ~1.
+    Absorption reduces low-angle intensities more than high-angle ones;
+    muR = 0 is no absorption.
     """
-    Lorentz–polarisation factor for X-ray diffraction.
-
-    Parameters
-    ----------
-    theta : np.ndarray
-        Bragg angle in radians.
-    polarisation : float, optional
-        Degree of polarisation (0 = unpolarised, 1 = fully polarised).
-    azimuth : float, optional
-        Azimuthal angle (radians) between scattering and polarisation planes.
-        If None, assumes powder-averaged synchrotron geometry.
-
-    Returns
-    -------
-    np.ndarray
-        Lorentz–polarisation factor.
-    """
-
-    return (1 + np.cos(2 * theta) ** 2) / (np.sin(theta) ** 2 * np.cos(theta))
-
-    two_theta = 2 * theta
-
-    cos2theta = np.cos(two_theta) ** 2
-    sin2theta = np.sin(two_theta)
-
-    if azimuth is None:
-        return (1.0 + cos2theta * (1.0 - 2.0 * polarisation)) / (sin2theta)
-    else:
-        return (
-            (1.0 - polarisation) * (1.0 + cos2theta)
-            + polarisation * (1.0 - cos2theta * np.cos(azimuth) ** 2)
-        ) / (sin2theta * cos2theta)
+    sin2 = np.sin(theta) ** 2
+    return np.exp(-(1.7133 - 0.0368 * sin2) * mu_r + (0.0927 + 0.375 * sin2) * mu_r**2)

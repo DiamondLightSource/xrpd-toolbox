@@ -8,7 +8,7 @@ from collections.abc import Collection
 from numbers import Real
 from pathlib import Path
 from types import CodeType
-from typing import Annotated, Any, Literal, Self, TypeAlias
+from typing import Annotated, Any, Literal, Self, TypeAlias, overload
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -467,6 +467,12 @@ class ParameterArray(BaseModel):
             return {"parameter_array": params}
 
         return data
+
+    @overload
+    def __getitem__(self, key: int) -> Parameter: ...
+
+    @overload
+    def __getitem__(self, key: slice) -> ParameterArray: ...
 
     def __getitem__(self, key: int | slice) -> Parameter | ParameterArray:
         if isinstance(key, int):

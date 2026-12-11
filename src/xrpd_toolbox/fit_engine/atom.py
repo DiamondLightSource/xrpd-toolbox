@@ -1,6 +1,31 @@
-import numpy as np
+from typing import Annotated, Any
 
-from xrpd_toolbox.core import SerialisableNDArray, XRPDBaseModel
+import numpy as np
+from pydantic import BeforeValidator
+
+from xrpd_toolbox.core import (
+    Parameter,
+    ParameterArray,
+    SerialisableNDArray,
+    XRPDBaseModel,
+)
+
+
+def _as_parameter_array(value: Any) -> Any:
+    """Numbers (eg. from a cif) become fixed, non-negative Parameters; a
+    ParameterArray or a saved one is left for pydantic to validate"""
+    if isinstance(value, ParameterArray | dict):
+        return value
+    return ParameterArray(
+        parameter_array=[
+            Parameter(value=float(v), refine=False, bounds=[0, np.inf])
+            for v in np.atleast_1d(value)
+        ]
+    )
+
+
+# one refinable, non-negative value per atom, eg. B_iso
+AtomParameters = Annotated[ParameterArray, BeforeValidator(_as_parameter_array)]
 
 
 class Atom(XRPDBaseModel):
@@ -31,7 +56,9 @@ class Atoms(XRPDBaseModel):
     labels: SerialisableNDArray  # element label ie Si1 Si2
     elements: SerialisableNDArray  # element name eg Si
     xyz: SerialisableNDArray  # fractional coordinates of xyz
-    b_iso: SerialisableNDArray
+    # isotropic displacement (Debye-Waller) parameter per atom, in Angstrom^2.
+    # Fixed by default; refine eg. with atoms.b_iso[0].refine = True
+    b_iso: AtomParameters
     occupancies: SerialisableNDArray
 
     def __getitem__(self, label_or_index: str | int) -> Atom:
@@ -45,7 +72,7 @@ class Atoms(XRPDBaseModel):
         label = self.labels[index]
         element = self.elements[index]
         xyz = self.xyz[index]
-        b_iso = self.b_iso[index]
+        b_iso = float(self.b_iso[index])
         occupancy = self.occupancies[index]
 
         return Atom(

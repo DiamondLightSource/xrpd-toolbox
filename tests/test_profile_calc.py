@@ -9,6 +9,7 @@ from xrpd_toolbox.fit_engine.crystal_structure import Phases
 from xrpd_toolbox.fit_engine.fit_statistics import calculate_rwp
 from xrpd_toolbox.fit_engine.fitting_core import ScatteringData, refine_model
 from xrpd_toolbox.fit_engine.peak_shape_functions import (
+    TCHZ,
     Cagloti,
     ExtendedCaglioti,
     ModifiedPearsonVII,
@@ -174,7 +175,9 @@ def test_two_phase_refinement(tmp_path: Path):
     not DATA_FILE.exists(),
     reason="Test data file not available (expected in local dev environment)",
 )
-@pytest.mark.parametrize("irf_cls", [Cagloti, ExtendedCaglioti, ModifiedPearsonVII])
+@pytest.mark.parametrize(
+    "irf_cls", [Cagloti, ExtendedCaglioti, TCHZ, ModifiedPearsonVII]
+)
 def test_refine_silicon_with_other_peak_shapes(tmp_path: Path, irf_cls):
     data = ScatteringData.from_xye(
         DATA_FILE, x_unit="tth", data_type="xray", wavelength=0.8266
