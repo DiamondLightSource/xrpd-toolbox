@@ -87,7 +87,7 @@ def tchz_fwhm(
 
 
 class IRF(RefinementBaseModel):
-    wdt: float | int = 5.0  # window for peak calculation. 5 = 5 * fwhm
+    wdt: float | int = 8.0  # window for peak calculation. 5 = 5 * fwhm
 
     @abstractmethod
     def calculate_peak_widths(self, peak_centres: np.ndarray):
