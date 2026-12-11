@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Literal, TypeAlias
+from typing import Any, Literal, NamedTuple, TypeAlias
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -36,9 +36,7 @@ from xrpd_toolbox.fit_engine.fitting_core import (
     RefinementBaseModel,
 )
 from xrpd_toolbox.fit_engine.intensity_corrections import (
-    capillary_absorption,
     lorentz_factor,
-    polarisation_factor,
 )
 from xrpd_toolbox.fit_engine.lattice import (
     LatticeType,
@@ -110,6 +108,26 @@ def apply_symmetry_operations_to_atoms(
     elements = elements[idx]
 
     return positions, occupancies, b_iso, elements
+
+
+class CalculatedReflections(NamedTuple):
+    """A structure's reflections, merged into peaks (reflections at the same
+    angle, eg. symmetry equivalents). Per peak i:
+
+        hkl[i]                every hkl in the peak, shape (n, 3)
+        two_theta[i]          the Bragg angle, degrees
+        intensities[i]        integrated intensity: multiplicity * |F|^2 / V^2,
+                              times the Lorentz factor for powders
+        structure_factors[i]  |F|: the multiplicity-weighted rms of the
+                              reflections' |F| (|F| itself for equivalents)
+        multiplicities[i]     the number of reflections in the peak
+    """
+
+    hkl: list[np.ndarray]
+    two_theta: np.ndarray
+    intensities: np.ndarray
+    structure_factors: np.ndarray
+    multiplicities: np.ndarray
 
 
 class Structure(RefinementBaseModel):
@@ -242,15 +260,12 @@ class Structure(RefinementBaseModel):
         mode: CrystalType = "powder",
         radiation: DataType = "xray",
         multiplicity_method: bool = False,
-        polarisation: float = 0.5,
-        mu_r: float = 0.0,
-    ) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
-        """The reflections: hkl, |F|, two theta (degrees) and intensity.
+    ) -> "CalculatedReflections":
+        """The reflections, merged into peaks: see CalculatedReflections.
 
-        polarisation is the fraction of the beam polarised perpendicular to
-        the scattering plane (0.5 unpolarised, see polarisation_factor), used
-        for x-rays only. mu_r is the absorption of a capillary sample (see
-        capillary_absorption), 0 for none."""
+        Intensities include the Lorentz factor for powders, but no instrument
+        or sample corrections (polarisation, absorption...): see
+        profile_corrections."""
 
         reciprocal_lattice_matrix = self.reciprocal_lattice_matrix()
         rotations, translations = self.get_symmetry_operations()
@@ -280,14 +295,11 @@ class Structure(RefinementBaseModel):
         # theta = np.arcsin(wavelength / (2 * d_space))
         # s = np.sin(theta) / wavelength
 
-        if mode == "powder":
-            if multiplicity_method:
-                hkl, multiplicity = hkl_laue_reduction(hkl, rotations)
-                # some pxrd refs are equal
-            else:
-                multiplicity = np.ones(len(hkl))
+        if mode == "powder" and multiplicity_method:
+            hkl, multiplicity = hkl_laue_reduction(hkl, rotations)
         else:
             multiplicity = np.ones(len(hkl))
+        multiplicity = np.asarray(multiplicity, dtype=float)
 
         q_vec = q_vectors_from_hkl(hkl, reciprocal_lattice_matrix)
         q = q_magnitude(q_vec)
@@ -323,31 +335,32 @@ class Structure(RefinementBaseModel):
             q=q,
         )
 
-        f_abs = np.abs(structure_factor)
-        structure_factor_squared = f_abs**2  # |F|**2
+        # |F|^2 of each reflection, times its multiplicity (1 unless the
+        # equivalents were reduced to one with multiplicity_method)
+        weighted_f_squared = multiplicity * np.abs(structure_factor) ** 2
 
-        intensity = structure_factor_squared
-
-        if multiplicity_method:
-            intensity = intensity * multiplicity
-
-        intensity = intensity / (self.volume**2)
-
-        # intensity = np.ones_like(intensity)  # normalise to max 1
-
-        intensity = intensity * capillary_absorption(theta, mu_r)
+        intensity = weighted_f_squared / (self.volume**2)
 
         if mode == "powder":
             intensity = intensity * lorentz_factor(theta)
 
-        if radiation in ("xray", "lab-xray"):
-            intensity = intensity * polarisation_factor(theta, polarisation)
-
-        peak_centres_tthdeg, intensity, hkl = merge_peaks(
-            peak_centres_tthdeg, intensity, hkl
+        # reflections at the same angle (symmetry equivalents, and accidental
+        # overlaps such as Si 333 / 511) make one peak
+        peak_centres_tthdeg, hkl, (intensity, weighted_f_squared, multiplicity) = (
+            merge_peaks(
+                peak_centres_tthdeg, hkl, intensity, weighted_f_squared, multiplicity
+            )
         )
 
-        return hkl, f_abs, peak_centres_tthdeg, intensity
+        return CalculatedReflections(
+            hkl=hkl,
+            two_theta=peak_centres_tthdeg,
+            intensities=intensity,
+            # the multiplicity-weighted rms |F| of the peak: |F| itself for
+            # symmetry equivalents, so that intensity ~ multiplicity * |F|^2
+            structure_factors=np.sqrt(weighted_f_squared / multiplicity),
+            multiplicities=multiplicity,
+        )
 
     def to_peaks(
         self,
@@ -356,9 +369,9 @@ class Structure(RefinementBaseModel):
         peak_type: str = "gaussian",
         radiation: DataType = "xray",
     ):
-        hkl, f_abs, peak_centres_two_theta_degrees, intensity = (
-            self.calculate_reflections(wavelength=wavelength, mode=mode)
-        )
+        reflections = self.calculate_reflections(wavelength=wavelength, mode=mode)
+        peak_centres_two_theta_degrees = reflections.two_theta
+        intensity = reflections.intensities
 
         peak_func = peak_factory(peak_type)
 
@@ -380,9 +393,11 @@ class Structure(RefinementBaseModel):
         wdt: int | float = 5,
         radiation: DataType = "xray",
     ) -> np.ndarray:
-        hkl, f_abs, two_theta_degrees, intensity = self.calculate_reflections(
+        reflections = self.calculate_reflections(
             wavelength=wavelength, mode=mode, radiation=radiation
         )
+        two_theta_degrees = reflections.two_theta
+        intensity = reflections.intensities
 
         peak_func = peak_factory(peak_type)
 

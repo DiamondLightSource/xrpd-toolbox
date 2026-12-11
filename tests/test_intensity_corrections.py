@@ -3,13 +3,19 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import ScatteringData
-from xrpd_toolbox.fit_engine.crystal_structure import Phases, Structure
+from xrpd_toolbox.core import DataType, Parameter, ScatteringData
+from xrpd_toolbox.fit_engine.crystal_structure import Phases
 from xrpd_toolbox.fit_engine.intensity_corrections import (
     capillary_absorption,
     lorentz_factor,
     lorentz_polarisation,
     polarisation_factor,
+)
+from xrpd_toolbox.fit_engine.profile_corrections import (
+    CapillaryAbsorption,
+    Polarisation,
+    ProfileCorrection,
+    SampleDisplacement,
 )
 from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
 
@@ -44,26 +50,67 @@ def test_capillary_absorption():
     )
 
 
-def test_polarisation_only_applies_to_x_rays():
-    structure = Structure.load_from_cif(SI)
-
-    def intensities(radiation, polarisation):
-        return structure.calculate_reflections(
-            0.8, radiation=radiation, polarisation=polarisation
-        )[3]
-
-    assert not np.allclose(intensities("xray", 0.5), intensities("xray", 1.0))
-    np.testing.assert_allclose(
-        intensities("cw-neutron", 0.5), intensities("cw-neutron", 1.0)
-    )
-
-
-def make_model(**kwargs) -> ReitveldRefinement:
+def make_model(data_type: DataType = "xray", **kwargs) -> ReitveldRefinement:
     x = np.linspace(10, 80, 7001)
     data = ScatteringData(
-        title="test", x=x, y=np.ones_like(x), x_unit="tth", wavelength=0.8
+        title="test",
+        x=x,
+        y=np.ones_like(x),
+        x_unit="tth",
+        wavelength=0.8,
+        data_type=data_type,
     )
     return ReitveldRefinement(data=data, phases=Phases.from_cif(SI), **kwargs)
+
+
+def test_x_rays_are_corrected_for_polarisation_by_default_and_neutrons_are_not():
+    assert [type(c) for c in make_model("xray").corrections] == [Polarisation]
+    assert make_model("xray").get_correction(Polarisation).fraction == 0.95
+    assert make_model("cw-neutron").corrections == []
+
+
+def test_polarisation_and_absorption_correct_the_intensities():
+    two_theta = np.degrees(2 * THETA)
+    intensities = np.ones_like(two_theta)
+
+    np.testing.assert_allclose(
+        Polarisation(fraction=0.7).correct_intensities(two_theta, intensities),
+        polarisation_factor(THETA, 0.7),
+    )
+    np.testing.assert_allclose(
+        CapillaryAbsorption(mu_r=0.4).correct_intensities(two_theta, intensities),
+        capillary_absorption(THETA, 0.4),
+    )
+    # neither moves the peaks
+    for correction in [Polarisation(), CapillaryAbsorption(mu_r=0.4)]:
+        np.testing.assert_array_equal(correction.correct_positions(two_theta), 0)
+
+
+def test_corrections_are_all_applied_to_the_pattern():
+    model = make_model(corrections=[])
+    model.calculate_profile()
+    assert model.profile is not None
+    uncorrected = model.profile.intensity.copy()
+
+    model.corrections = [Polarisation(fraction=0.5), CapillaryAbsorption(mu_r=0.5)]
+    model.calculate_profile()
+    assert model.profile is not None
+
+    # the scale is fixed, so the pattern must be smaller everywhere
+    assert np.all(model.profile.intensity <= uncorrected + 1e-12)
+    assert np.sum(model.profile.intensity) < np.sum(uncorrected)
+
+
+def test_a_new_kind_of_correction_only_needs_its_hooks():
+    class Halve(ProfileCorrection):
+        def correct_intensities(self, two_theta, intensities):
+            return intensities / 2
+
+    model = make_model(corrections=[])
+    before = model.calculate_profile().copy()
+
+    model.corrections.append(Halve())  # type: ignore[arg-type]
+    np.testing.assert_allclose(model.calculate_profile(), before / 2)
 
 
 def test_displacement_shifts_peaks_by_cos_and_sin_two_theta():
@@ -72,8 +119,7 @@ def test_displacement_shifts_peaks_by_cos_and_sin_two_theta():
     assert model.profile is not None
     positions = model.profile.reflections[0].positions
 
-    model.displacement_perpendicular = 0.01
-    model.displacement_parallel = 0.02
+    model.corrections.append(SampleDisplacement(perpendicular=0.01, parallel=0.02))
     model.calculate_profile()
     assert model.profile is not None
     shifted = model.profile.reflections[0].positions
@@ -87,25 +133,18 @@ def test_displacement_shifts_peaks_by_cos_and_sin_two_theta():
 
 
 def test_new_parameters_are_fixed_by_default_and_can_be_refined():
-    model = make_model()
-    refined = model.get_refinement_parameters()
-    for name in [
-        "displacement_perpendicular",
-        "displacement_parallel",
-        "polarisation",
-        "mu_r",
+    model = make_model(corrections=[Polarisation(), CapillaryAbsorption()])
+    names = [
+        "corrections[0].fraction",
+        "corrections[1].mu_r",
         "phases[0].structure.atoms.b_iso[0]",
-    ]:
+    ]
+    refined = model.get_refinement_parameters()
+    for name in names:
         assert name not in refined
         model.get_param_by_path(name).refine = True
 
-    assert {
-        "displacement_perpendicular",
-        "displacement_parallel",
-        "polarisation",
-        "mu_r",
-        "phases[0].structure.atoms.b_iso[0]",
-    } <= set(model.get_refinement_parameters())
+    assert set(names) <= set(model.get_refinement_parameters())
 
 
 def test_b_iso_is_a_non_negative_parameter_that_survives_save_and_load(tmp_path):
@@ -130,7 +169,40 @@ def test_b_iso_lowers_high_angle_intensities():
 
     def intensities(b):
         atoms.b_iso[0].value = b
-        return model.phases[0].structure.calculate_reflections(0.8)[3]
+        return model.phases[0].structure.calculate_reflections(0.8).intensities
 
     ratio = intensities(1.0) / intensities(0.0)
     assert np.all(np.diff(ratio) < 0)  # Debye-Waller: exp(-B s^2)
+
+
+@pytest.mark.parametrize("extension", [".json", ".toml", ".yaml"])
+def test_corrections_save_and_load_as_their_own_classes(tmp_path, extension):
+    model = make_model(
+        corrections=[
+            Polarisation(fraction=1.0),
+            CapillaryAbsorption(mu_r=0.3),
+            SampleDisplacement(perpendicular=Parameter(value=0.1)),
+        ]
+    )
+    assert {
+        "corrections[2].perpendicular",
+        "corrections[2].parallel",
+    } <= set(model.get_refinement_parameters())
+
+    saved = tmp_path / f"model{extension}"
+    model.save(saved)
+    reloaded = ReitveldRefinement.load(saved)
+
+    assert [type(c) for c in reloaded.corrections] == [
+        Polarisation,
+        CapillaryAbsorption,
+        SampleDisplacement,
+    ]
+    assert float(reloaded.get_correction(SampleDisplacement).perpendicular) == 0.1
+    assert float(reloaded.get_correction(CapillaryAbsorption).mu_r) == 0.3
+    np.testing.assert_allclose(reloaded.calculate_profile(), model.calculate_profile())
+
+
+def test_get_correction_raises_if_there_is_none():
+    with pytest.raises(KeyError):
+        make_model().get_correction(SampleDisplacement)

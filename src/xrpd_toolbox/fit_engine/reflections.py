@@ -14,37 +14,31 @@ from xrpd_toolbox.core import (
 
 
 def merge_peaks(
-    two_theta, intensity, hkl, tol=1e-5
-) -> tuple[np.ndarray, np.ndarray, list]:
-    """
-    Vectorised merging of reflections with same 2θ (within tolerance).
-    Sums intensities (equivalent to multiplicity handling).
-    """
+    two_theta: np.ndarray, hkl: np.ndarray, *summed: np.ndarray, tol: float = 1e-5
+) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray]]:
+    """Merge reflections at the same 2theta (within tol) into one peak.
 
+    Returns each peak's 2theta, the hkl that contribute to it, and each of
+    the summed arrays (eg. intensity, multiplicity) summed over the peak.
+    """
     # Sort by 2θ
-    sort_idx = np.argsort(two_theta)
+    sort_idx = np.argsort(two_theta, kind="stable")
     tth = two_theta[sort_idx]
-    inten = intensity[sort_idx]
     hkl_sorted = hkl[sort_idx]
 
     # Find group boundaries
-    dt = np.diff(tth)
-    new_group = np.concatenate(([True], dt > tol))
-
-    # Indices where groups start
+    new_group = np.concatenate(([True], np.diff(tth) > tol))
     group_starts = np.flatnonzero(new_group)
-
-    # Sum intensities per group
-    merged_intensity = np.add.reduceat(inten, group_starts)
 
     # Representative 2θ (take first in each group)
     merged_tth = tth[group_starts]
 
-    # HKL groups (still needs object handling)
     group_indices = np.split(np.arange(len(tth)), group_starts[1:])
     merged_hkl = [hkl_sorted[idx] for idx in group_indices]
 
-    return merged_tth, merged_intensity, merged_hkl
+    merged_sums = [np.add.reduceat(array[sort_idx], group_starts) for array in summed]
+
+    return merged_tth, merged_hkl, merged_sums
 
 
 # @njit
