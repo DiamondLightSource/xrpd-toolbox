@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import functools
 import json
 import math
 import tomllib
 from collections.abc import Collection
 from numbers import Real
 from pathlib import Path
-from typing import Annotated, Any, Literal, TypeAlias
+from types import CodeType
+from typing import Annotated, Any, Literal, Self, TypeAlias
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -77,11 +79,12 @@ SAFE_GLOBALS["pow"] = safe_pow
 SAFE_GLOBALS["exp"] = safe_exp
 
 
-def evaluate_expression(expr: str, ctx: dict[str, float]) -> float:
-    """I realise this uses eval() which is discouraged,
-    but the other option is nasty, slower and adds bad complexity.
-    With the catches and by only using SAFE_GLOBALS and __builtins__
-    - the risk is basically 0"""
+@functools.lru_cache(maxsize=4096)
+def _compile_expression(expr: str) -> CodeType:
+    """Validate and compile an expression once. Parameter expressions are
+    re-evaluated on every residual call during a refinement, so re-parsing the
+    string each time dominated the cost (~4.5 us vs ~0.1 us for the cached
+    code object)."""
 
     # prevents access to sub classes that could be dangerous to introspection attack
     if "__" in expr or "." in expr:
@@ -91,7 +94,16 @@ def evaluate_expression(expr: str, ctx: dict[str, float]) -> float:
     if len(expr) > 200:
         raise ValueError("Expression too long")
 
-    return float(eval(expr, SAFE_GLOBALS, ctx))
+    return compile(expr, "<parameter expression>", "eval")
+
+
+def evaluate_expression(expr: str, ctx: dict[str, float]) -> float:
+    """I realise this uses eval() which is discouraged,
+    but the other option is nasty, slower and adds bad complexity.
+    With the catches and by only using SAFE_GLOBALS and __builtins__
+    - the risk is basically 0"""
+
+    return float(eval(_compile_expression(expr), SAFE_GLOBALS, ctx))
 
 
 class Parameter(BaseModel, Real):
@@ -235,8 +247,8 @@ class Parameter(BaseModel, Real):
     def __round__(self, n=None):
         return round(float(self), n)
 
-    def __array__(self):
-        return np.array([self._compute_value()], dtype=float)
+    def __array__(self, dtype=None, copy=None):
+        return np.array([self._compute_value()], dtype=dtype or float)
 
     @property
     def real(self):
@@ -464,8 +476,12 @@ class ParameterArray(BaseModel):
         else:
             raise TypeError(f"Invalid key: {key}")
 
-    def __array__(self):
-        return np.array([f.value for f in self.parameter_array], dtype=float)
+    def __array__(self, dtype=None, copy=None):
+        # float(p) so expression (string) parameters are evaluated
+        return np.array([float(p) for p in self.parameter_array], dtype=dtype or float)
+
+    def __len__(self) -> int:
+        return len(self.parameter_array)
 
     @classmethod
     def from_array(cls, array: np.ndarray | list[float | int], refine: bool = True):
@@ -608,6 +624,39 @@ class XYEData(XRPDBaseModel):
             e = None
 
         return cls(title=Path(filepath).stem, x=x, y=y, e=e, filepath=str(filepath))
+
+    def trim_data(self, x_min: float | None = None, x_max: float | None = None) -> Self:
+        """Return a copy containing only the points with x_min <= x <= x_max.
+
+        Either limit can be None to leave that end untrimmed. All other fields
+        (eg. wavelength, x_unit) are deep copied, so the trimmed data does not
+        share Parameters with the original.
+
+        eg. data = ScatteringData.from_xye(...).trim_data(x_min=5)
+        """
+        if x_min is not None and x_max is not None and x_min > x_max:
+            raise ValueError(f"x_min ({x_min}) must be <= x_max ({x_max})")
+
+        mask = np.ones(len(self.x), dtype=bool)
+        if x_min is not None:
+            mask &= self.x >= x_min
+        if x_max is not None:
+            mask &= self.x <= x_max
+
+        if not np.any(mask):
+            raise ValueError(
+                f"No data in range [{x_min}, {x_max}] "
+                f"(data spans {np.min(self.x)} to {np.max(self.x)})"
+            )
+
+        return self.model_copy(
+            update={
+                "x": self.x[mask],
+                "y": self.y[mask],
+                "e": None if self.e is None else self.e[mask],
+            },
+            deep=True,
+        )
 
     def save_to_xye(self, filepath):
         if self.e is None:

@@ -261,3 +261,82 @@ def test_scattering_data_from_xye_and_fullprof(tmp_path: Path):
     assert np.array_equal(fullprof_data.x, np.array([1.0, 2.0]))
     assert np.array_equal(fullprof_data.y, np.array([2.0, 3.0]))
     assert np.array_equal(fullprof_data.e, np.array([0.1, 0.2]))
+
+
+def _scattering_data() -> ScatteringData:
+    x = np.linspace(0.0, 10.0, 11)
+    return ScatteringData(
+        title="test",
+        x=x,
+        y=x * 10,
+        e=np.sqrt(x + 1),
+        x_unit="tth",
+        data_type="xray",
+        wavelength=Parameter(value=0.8, refine=False),
+    )
+
+
+def test_trim_data_keeps_inclusive_range_and_other_fields():
+    data = _scattering_data()
+
+    trimmed = data.trim_data(x_min=2, x_max=5)
+
+    assert isinstance(trimmed, ScatteringData)
+    np.testing.assert_array_equal(trimmed.x, [2, 3, 4, 5])
+    np.testing.assert_array_equal(trimmed.y, [20, 30, 40, 50])
+    assert trimmed.e is not None and len(trimmed.e) == 4
+    assert trimmed.x_unit == "tth"
+    assert float(trimmed.wavelength) == 0.8
+    # original untouched, and Parameters are not shared
+    assert len(data.x) == 11
+    assert trimmed.wavelength is not data.wavelength
+
+
+def test_trim_data_one_sided_and_without_errors():
+    data = _scattering_data()
+    assert data.trim_data(x_min=8).x.tolist() == [8, 9, 10]
+    assert data.trim_data(x_max=1).x.tolist() == [0, 1]
+
+    xye = XYEData(title="t", x=np.arange(5.0), y=np.arange(5.0))
+    trimmed = xye.trim_data(x_min=1, x_max=3)
+    assert trimmed.e is None
+    assert trimmed.x.tolist() == [1, 2, 3]
+
+
+def test_trim_data_rejects_bad_ranges():
+    data = _scattering_data()
+    with pytest.raises(ValueError):
+        data.trim_data(x_min=5, x_max=2)
+    with pytest.raises(ValueError):
+        data.trim_data(x_min=20)
+
+
+def test_refine_none_keep_refined_switches_those_parameters_on():
+    model = RefinementModelUnderTest()
+    model.parameterise_all(refine=False)
+    assert isinstance(model.a, Parameter)
+
+    model.refine_none(keep_refined=["a", "c"])
+    assert model.a.refine is True
+    assert model.b.refine is False
+    assert model.nested.c.refine is True
+
+
+def test_refine_all_keep_fixed_switches_those_parameters_off():
+    model = RefinementModelUnderTest()
+    model.parameterise_all(refine=True)
+
+    model.refine_all(keep_fixed=["c"])
+    assert model.nested.c.refine is False
+
+    model.refine_all()
+    assert model.nested.c.refine is True
+
+
+def test_irf_width_parameters_are_bounded_non_negative():
+    from xrpd_toolbox.fit_engine.peak_shape_functions import FCJPseudoVoigt
+
+    irf = FCJPseudoVoigt()
+    for name in ["u", "w", "x", "y", "a"]:
+        assert getattr(irf, name).bounds == [0, np.inf]
+    assert irf.v.bounds == [-np.inf, np.inf]

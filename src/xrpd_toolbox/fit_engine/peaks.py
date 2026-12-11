@@ -27,31 +27,31 @@ IMPLEMENTED_PEAK_FUNCTONS: TypeAlias = Literal[
 ]
 
 
-@njit()
+@njit(cache=True)
 def gaussian_sigma_to_fwhm(sigma: float | int) -> float:
     """Convert a Gaussian standard deviation to full width at half maximum."""
     return float(sigma) * 2 * np.sqrt(2 * np.log(2))
 
 
-@njit()
+@njit(cache=True)
 def gaussian_fwhm_to_sigma(fwhm: float | int) -> float:
     """Convert a Gaussian full width at half maximum to standard deviation."""
     return float(fwhm) / (2 * np.sqrt(2 * np.log(2)))
 
 
-@njit()
+@njit(cache=True)
 def lorentzian_gamma_to_fwhm(gamma: float | int) -> float:
     """Convert Lorentzian half width at half maximum to FWHM."""
     return 2 * float(gamma)
 
 
-@njit()
+@njit(cache=True)
 def lorentzian_fwhm_to_gamma(fwhm: float | int) -> float:
     """Convert Lorentzian FWHM to half width at half maximum."""
     return float(fwhm) / 2
 
 
-@njit()
+@njit(cache=True)
 def gaussian(
     x: np.ndarray,
     amplitude: float | int,
@@ -97,7 +97,7 @@ def gaussian(
     return prefactor * np.exp(-((x - centre) ** 2) / (2 * sigma**2)) + background
 
 
-@njit()
+@njit(cache=True)
 def lorentzian(
     x: np.ndarray,
     amplitude: float | int,
@@ -142,7 +142,7 @@ def lorentzian(
     return prefactor * core + background
 
 
-@njit()
+@njit(cache=True)
 def pseudo_voigt(
     x: np.ndarray,
     amplitude: float | int,

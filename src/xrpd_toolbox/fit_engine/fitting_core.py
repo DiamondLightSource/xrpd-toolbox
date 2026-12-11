@@ -40,9 +40,10 @@ from xrpd_toolbox.core import (
     XYEData,
 )
 from xrpd_toolbox.fit_engine.fit_statistics import (
-    calculate_chi_squared,
+    calculate_reduced_chi_squared,
     calculate_rp,
     calculate_rwp,
+    calculate_weights,
 )
 
 # TODO: Expand this to other methods: simulated annealing etc, AI stuff?
@@ -190,6 +191,11 @@ class RefinementBaseModel(XRPDBaseModel):
             elif isinstance(value, RefinementBaseModel):
                 yield from value.iter_parameters(path)
 
+            elif isinstance(value, XRPDBaseModel):
+                # plain models that can still hold Parameters,
+                # eg. ScatteringData.wavelength
+                yield from RefinementBaseModel.iter_parameters(value, path)  # type: ignore[arg-type]
+
             elif isinstance(value, (list, tuple)):
                 for i, v in enumerate(value):
                     subpath = path + (i,)
@@ -322,24 +328,24 @@ class RefinementBaseModel(XRPDBaseModel):
             path_map[key].value = float(val)
 
     def refine_none(self, keep_refined: list[str] | None = None):
-        if keep_refined is None:
-            keep_refined = []
+        """Fix every parameter, except those named in keep_refined,
+        which are set to refine.
+
+        Names match the last part of the parameter path, eg. "u" matches irf.u"""
+        keep_refined = set(keep_refined or [])
 
         for name, param in self.iter_parameters():
-            if name[-1] in keep_refined:
-                continue
-            else:
-                param.refine = False
+            param.refine = name[-1] in keep_refined
 
     def refine_all(self, keep_fixed: list[str] | None = None):
-        if keep_fixed is None:
-            keep_fixed = []
+        """Refine every parameter, except those named in keep_fixed,
+        which are fixed.
+
+        Names match the last part of the parameter path, eg. "v" matches irf.v"""
+        keep_fixed = set(keep_fixed or [])
 
         for name, param in self.iter_parameters():
-            if name[-1] in keep_fixed:
-                continue
-            else:
-                param.refine = True
+            param.refine = name[-1] not in keep_fixed
 
 
 ModelDataVar = TypeVar("ModelDataVar", XYEData, ScatteringData)
@@ -371,6 +377,7 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
         maxiter: int | None = None,
         callback: Callable[[np.ndarray], None] | None = None,
         verbose: bool = True,
+        weighted: bool = True,
         **kwargs: Any,
     ) -> tuple[dict[str, float], Self, optimize.OptimizeResult]:
         """This optimises the model"""
@@ -387,6 +394,7 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
             maxiter=maxiter,
             callback=callback,
             verbose=verbose,
+            weighted=weighted,
             **kwargs,
         )
 
@@ -470,6 +478,34 @@ def update_plot(model: Model, plot_state: PlotState) -> None:
     plot_state.canvas.flush_events()
 
 
+def _annotate_final_plot(model: Model, plot_state: PlotState, n_parameters: int):
+    """Title the plot with the data name and show the fit statistics"""
+    data = model.data
+    y_calc = np.asarray(model.calculate_profile(), dtype=float)
+    y_obs = np.asarray(data.y, dtype=float)
+    y_err = getattr(data, "e", None)
+
+    rwp = calculate_rwp(y_calc=y_calc, y_obs=y_obs, y_obs_error=y_err)
+    rp = calculate_rp(y_calc=y_calc, y_obs=y_obs)
+    reduced_chi_squared = calculate_reduced_chi_squared(
+        y_calc=y_calc, y_obs=y_obs, n_parameters=n_parameters, y_obs_error=y_err
+    )
+
+    plot_state.ax.set_title(data.title)
+    plot_state.ax.text(
+        0.98,
+        0.97,
+        f"$R_{{wp}}$ = {100 * rwp:.2f}%\n"
+        f"$R_p$ = {100 * rp:.2f}%\n"
+        f"$\\chi^2_{{red}}$ = {reduced_chi_squared:.3g}",
+        transform=plot_state.ax.transAxes,
+        ha="right",
+        va="top",
+        bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.8},
+    )
+    plot_state.canvas.draw()
+
+
 def _get_refinable_parameters(model: Model) -> list[tuple[str, Parameter]]:
     seen_ids: set[int] = set()
     refinable: list[tuple[str, Parameter]] = []
@@ -535,6 +571,7 @@ def refine_model(
     maxiter: int | None = None,
     callback: Callable[[np.ndarray], None] | None = None,
     verbose: bool = True,
+    weighted: bool = True,
     **kwargs: Any,
 ) -> tuple[dict[str, float], ModelType, optimize.OptimizeResult]:
     """Refine a Model using SciPy optimization routines.
@@ -563,7 +600,15 @@ def refine_model(
     callback : Optional[Callable[[np.ndarray], None]], optional
         Optional callback invoked with the current parameter vector.
     verbose : bool, optional
-        If True (default), print chi-squared and parameter values after each evaluation.
+        If True (default), also print the parameter values after each evaluation
+        (reduced chi-squared, Rwp and Rp are always printed).
+    weighted : bool, optional
+        If True (default), minimise the Rietveld weighted residuals
+        sqrt(w) * (y_obs - y_calc), ie. the quantity that Rwp and chi-squared
+        measure. w = 1 / sigma^2 if the data has errors (data.e), otherwise
+        Poisson weights w = 1 / y_obs, floored at 1% of max|y_obs|
+        (see calculate_weights).
+        If False, minimise the unweighted residuals (y_obs - y_calc).
     **kwargs : Any
         Additional optimizer-specific keyword arguments.
 
@@ -581,6 +626,13 @@ def refine_model(
 
     x0, lower, upper = _build_parameter_vectors(parameters)
     y_obs = np.asarray(optimized_model.data.y, dtype=float)
+
+    y_obs_error = getattr(optimized_model.data, "e", None)
+
+    if weighted:
+        sqrt_weights = np.sqrt(calculate_weights(y_obs, y_obs_error))
+    else:
+        sqrt_weights = np.ones_like(y_obs)
 
     plot_state: PlotState | None = None
     plot_callback: Callable[[], None]
@@ -605,16 +657,19 @@ def refine_model(
 
         plot_callback()
         y_calc = optimized_model.calculate_profile()
-        residuals = y_obs - np.asarray(y_calc, dtype=float)
+        residuals = (y_obs - np.asarray(y_calc, dtype=float)) * sqrt_weights
 
-        chi_squared = calculate_chi_squared(
-            y_calc=y_calc, y_obs=model.data.y, y_obs_error=model.data.e
+        reduced_chi_squared = calculate_reduced_chi_squared(
+            y_calc=y_calc,
+            y_obs=model.data.y,
+            n_parameters=len(parameters),
+            y_obs_error=model.data.e,
         )
 
         rwp = calculate_rwp(y_calc=y_calc, y_obs=model.data.y, y_obs_error=model.data.e)
         rp = calculate_rp(y_calc=y_calc, y_obs=model.data.y)
 
-        print(f"Chi-squared: {chi_squared}")
+        print(f"Reduced chi-squared: {reduced_chi_squared}")
         print(f"Rwp: {rwp}")
         print(f"Rp: {rp}")
 
@@ -638,6 +693,10 @@ def refine_model(
             "x0": x0,
             "bounds": (lower, upper),
             "max_nfev": max_nfev,
+            # parameters span many orders of magnitude (eg. irf ~1e-3,
+            # background ~1e3, peak amplitudes ~1e8), so scale each by its
+            # sensitivity; with x_scale=1 trf takes poor steps
+            "x_scale": "jac",
             **kwargs,
         }
 
@@ -673,7 +732,12 @@ def refine_model(
     }
 
     if plot and plot_state is not None:
-        plt.close(plot_state.fig)
+        # show the final (refined) profile, then leave the window open
+        # until the user closes it
+        update_plot(optimized_model, plot_state)
+        _annotate_final_plot(optimized_model, plot_state, n_parameters=len(parameters))
+        plt.ioff()
+        plt.show()
 
     return updated, optimized_model, result
 

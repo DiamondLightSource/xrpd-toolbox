@@ -94,19 +94,44 @@ class LinearBackground(Background):
 
 
 class ChebyshevBackground(Background):
+    """This describes a Chebyshev polynomial background - GSAS style
+
+    x is mapped linearly from [x_min, x_max] onto [-1, 1] before evaluating
+    the polynomial. Chebyshev polynomials are only well behaved on [-1, 1];
+    evaluated on raw 2theta (eg. 0-75 deg) T_8 is ~1e17 and the refinement is
+    hopelessly ill-conditioned.
+
+    If x_min/x_max are None the polynomial is evaluated on raw x
+    (the behaviour of older saved models)."""
+
     background_type: Literal["ChebyshevBackground"] = "ChebyshevBackground"
 
-    """This describes a Chebyshev polynomial background - GSAS style"""
-
     coefficients: (
-        SerialisableNDArray | ParameterArray
+        ParameterArray | SerialisableNDArray
     )  # coefficients of the Chebyshev polynomial
+    x_min: float | None = None
+    x_max: float | None = None
+
+    def _scale_x(self, x: np.ndarray) -> np.ndarray:
+        if self.x_min is None or self.x_max is None:
+            return x
+        return 2.0 * (x - self.x_min) / (self.x_max - self.x_min) - 1.0
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
-        return np.polynomial.chebyshev.chebval(x, self.coefficients)
+        return np.polynomial.chebyshev.chebval(
+            self._scale_x(x), np.asarray(self.coefficients, dtype=float)
+        )
 
-    def add_coefficient(self, new_value: int | float = 0):
-        self.coefficients = np.append(self.coefficients, new_value)
+    def add_coefficient(self, new_value: int | float = 0, refine: bool = True):
+        if isinstance(self.coefficients, ParameterArray):
+            self.coefficients = ParameterArray(
+                parameter_array=[
+                    *self.coefficients.parameter_array,
+                    Parameter(value=new_value, refine=refine),
+                ]
+            )
+        else:
+            self.coefficients = np.append(self.coefficients, new_value)
 
     def remove_coefficient(self):
         self.coefficients = self.coefficients[0:-1]  # type: ignore - mypy is just being stupid here
@@ -119,6 +144,7 @@ class ChebyshevBackground(Background):
         degree: int = 8,
         mask: bool = True,
         mask_step: int = 50,
+        refine: bool = True,
         **kwargs,
     ) -> ChebyshevBackground:
         # this is a very simple estimation method that fits
@@ -129,7 +155,7 @@ class ChebyshevBackground(Background):
 
         if mask:
             selections_mask = np.arange(
-                0, len(x), len(x) // mask_step
+                0, len(x), max(len(x) // mask_step, 1)
             )  # select every mask_step points (20 by default)
 
             x_selected = x[selections_mask]
@@ -139,10 +165,19 @@ class ChebyshevBackground(Background):
             x_selected = x
             y_selected = y
 
+        x_min = float(np.min(x))
+        x_max = float(np.max(x))
+
+        background = cls(coefficients=np.zeros(degree + 1), x_min=x_min, x_max=x_max)
+
         coefficients = np.polynomial.chebyshev.chebfit(
-            x_selected, y_selected, deg=degree
+            background._scale_x(x_selected), y_selected, deg=degree
         )
-        return cls(coefficients=coefficients)
+
+        # Parameters so that the coefficients can be refined
+        background.coefficients = ParameterArray.from_array(coefficients, refine=refine)
+
+        return background
 
 
 class LinearInterpolationBackground(Background):

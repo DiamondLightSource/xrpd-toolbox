@@ -23,7 +23,11 @@ from xrpd_toolbox.fit_engine.background import (
     Background,
     BackgroundType,
 )
-from xrpd_toolbox.fit_engine.fit_statistics import calculate_chi_squared
+from xrpd_toolbox.fit_engine.fit_statistics import (
+    calculate_chi_squared,
+    calculate_reduced_chi_squared,
+    calculate_rwp,
+)
 from xrpd_toolbox.fit_engine.fitting_core import (
     Model,
     RefinementBaseModel,
@@ -393,19 +397,33 @@ def generate_h_k_l(hkl_max: np.ndarray) -> np.ndarray:
     return hkl[np.any(hkl != 0, axis=1)]
 
 
-def generate_hkl(reciprocal_lattice_matrix: np.ndarray, q_max: float) -> np.ndarray:
+def hkl_bounds(
+    reciprocal_lattice_matrix: np.ndarray, q_max: float
+) -> tuple[int, int, int]:
+    """max |h|, |k|, |l| needed to reach q_max"""
     norms = np.linalg.norm(reciprocal_lattice_matrix, axis=0)
 
     hmax = int(np.ceil(q_max / norms[0]))
     kmax = int(np.ceil(q_max / norms[1]))
     lmax = int(np.ceil(q_max / norms[2]))
 
-    hkl = generate_h_k_l(np.array([hmax, kmax, lmax]))
+    return hmax, kmax, lmax
 
+
+def filter_hkl_by_q(
+    hkl: np.ndarray, reciprocal_lattice_matrix: np.ndarray, q_max: float
+) -> np.ndarray:
     q_vec = hkl @ reciprocal_lattice_matrix
     q = np.linalg.norm(q_vec, axis=1)
 
     return hkl[q <= q_max]
+
+
+def generate_hkl(reciprocal_lattice_matrix: np.ndarray, q_max: float) -> np.ndarray:
+    hkl_max = hkl_bounds(reciprocal_lattice_matrix, q_max)
+    hkl = generate_h_k_l(np.array(hkl_max))
+
+    return filter_hkl_by_q(hkl, reciprocal_lattice_matrix, q_max)
 
 
 def reciprocal_lattice_matrix(
@@ -432,16 +450,75 @@ def allowed_reflections(
     hkl: np.ndarray,
     rotations: np.ndarray,
     translations: np.ndarray,
-    tol: float = 1e-8,
+    tol: float = 1e-6,
 ) -> np.ndarray:
-    hkl_rot = np.einsum("rij,nj->rni", rotations, hkl, optimize=True)
-    delta = hkl_rot - hkl[None]
-    invariant = np.all(np.isclose(delta, np.rint(delta), atol=tol), axis=2)
-    phase = 2 * np.pi * (hkl @ translations.T)
-    real = (np.cos(phase).T * invariant).sum(axis=0)
-    imag = (np.sin(phase).T * invariant).sum(axis=0)
-    extinct = np.isclose(real, 0.0, atol=tol) & np.isclose(imag, 0.0, atol=tol)
+    """Mask of reflections that are NOT systematically absent.
+
+    A symmetry operation (R, t) maps fractional coordinates x -> R x + t, so it
+    contributes exp(2πi (h R)·x) exp(2πi h·t) to the structure factor.
+    The operations with h R = h form a subgroup (the stabiliser of h) and their
+    phases exp(2πi h·t) form a character of it, so the phase sum over that
+    subgroup is either its order (allowed) or exactly 0 (systematically absent).
+
+    hkl: (N, 3), rotations: (S, 3, 3), translations: (S, 3)
+    """
+    # h R for every operation: (S, N, 3)
+    hkl_rot = np.einsum("nj,rji->rni", hkl, rotations, optimize=True)
+    invariant = np.all(np.abs(hkl_rot - hkl[None]) < tol, axis=2)  # (S, N)
+
+    phase = 2 * np.pi * (translations @ hkl.T)  # (S, N)
+    real = np.where(invariant, np.cos(phase), 0.0).sum(axis=0)
+    imag = np.where(invariant, np.sin(phase), 0.0).sum(axis=0)
+
+    extinct = np.hypot(real, imag) < tol
     return ~extinct
+
+
+_ALLOWED_HKL_CACHE: dict[tuple, np.ndarray] = {}
+_ALLOWED_HKL_CACHE_SIZE = 64
+
+
+def allowed_hkl_box(
+    hkl_max: tuple[int, int, int],
+    rotations: np.ndarray,
+    translations: np.ndarray,
+) -> np.ndarray:
+    """All hkl in the box |h|<=hmax, |k|<=kmax, |l|<=lmax that are not
+    systematically absent.
+
+    Systematic absences depend only on the integer hkl and the symmetry
+    operations - not on the lattice parameters - so the (expensive) check is
+    cached. During a refinement hkl_max only changes if the lattice moves far
+    enough to need another shell of reflections, so this is almost always a
+    cache hit. The returned array is read-only."""
+
+    rotations = np.ascontiguousarray(rotations)
+    translations = np.ascontiguousarray(translations)
+
+    key = (
+        tuple(int(v) for v in hkl_max),
+        rotations.shape,
+        rotations.dtype.str,
+        rotations.tobytes(),
+        translations.shape,
+        translations.dtype.str,
+        translations.tobytes(),
+    )
+
+    allowed = _ALLOWED_HKL_CACHE.get(key)
+
+    if allowed is None:
+        hkl = generate_h_k_l(np.array(hkl_max))
+        allowed = hkl[allowed_reflections(hkl, rotations, translations)]
+        allowed.setflags(write=False)
+
+        if len(_ALLOWED_HKL_CACHE) >= _ALLOWED_HKL_CACHE_SIZE:
+            # drop the oldest entry
+            _ALLOWED_HKL_CACHE.pop(next(iter(_ALLOWED_HKL_CACHE)))
+
+        _ALLOWED_HKL_CACHE[key] = allowed
+
+    return allowed
 
 
 def d_spacing(hkl: np.ndarray, g_star: np.ndarray) -> np.ndarray:
@@ -631,12 +708,12 @@ class Structure(RefinementBaseModel):
         """HKL generator with systematic absence filtering
         based on symmetry operations."""
 
-        # generate hkls
-        hkl = generate_hkl(reciprocal_lattice_matrix, q_max=q_max)
-        # remove systematic absences
+        # systematic absences are independent of the lattice parameters,
+        # so they are looked up from a cache rather than recomputed each call
+        hkl_max = hkl_bounds(reciprocal_lattice_matrix, q_max)
+        hkl = allowed_hkl_box(hkl_max, rotations, translations)
 
-        mask = allowed_reflections(hkl, rotations, translations)
-        return hkl[mask]
+        return filter_hkl_by_q(hkl, reciprocal_lattice_matrix, q_max)
 
     # @timeit
     def calculate_reflections(
@@ -1037,6 +1114,20 @@ class ReitveldRefinement(Model[ScatteringData]):
         else:
             return np.inf
 
+    @computed_field
+    @property
+    def reduced_chi_squared(self) -> float:
+        """chi-squared / (N observations - P refined parameters)"""
+        if self.calculated_intensity is None:
+            return np.inf
+
+        return calculate_reduced_chi_squared(
+            y_calc=self.calculated_intensity,
+            y_obs=self.data.y,
+            n_parameters=len(self.get_refinement_parameters()),
+            y_obs_error=self.data.e,
+        )
+
     def calculate_residual(self) -> np.ndarray:
         # http://pd.chem.ucl.ac.uk/pdnn/refine1/practice.htm
 
@@ -1064,62 +1155,88 @@ class ReitveldRefinement(Model[ScatteringData]):
         plot_data.plot()
 
 
-# if __name__ == "__main__":
-#     output_name = "/workspaces/outputs/test.toml"
+if __name__ == "__main__":
+    output_name = "/workspaces/outputs/test.toml"
 
-#     def test_refine_silicon():
-#         cif_filepath = "/workspaces/XRPD-Toolbox/cifs/Si.cif"
-#         si_structure = Structure.load_from_cif(cif_filepath)
+    # from xrpd_toolbox.fit_engine.fitting_core import refine_model
 
-#         beam_energy = 15
-#         wavelength = beam_energy_to_wavelength(beam_energy)
+    def test_refine_silicon():
+        cif_filepath = "/workspaces/XRPD-Toolbox/cifs/Si.cif"
+        si_structure = Structure.load_from_cif(cif_filepath)
 
-#         data = ScatteringData.from_xye(
-#             "/workspaces/XRPD-Toolbox/tests/data/1410696_summed_mythen3.xye",
-#             #  "/workspaces/outputs/1429744_summed_mythen3.xye",
-#             x_unit="tth",
-#             data_type="xray",
-#             wavelength=Parameter(value=wavelength, refine=False),
-#         )
+        beam_energy = 15
+        wavelength = beam_energy_to_wavelength(beam_energy)
 
-#         from xrpd_toolbox.fit_engine.background import (
-#             # ChebyshevBackground,
-#             LinearInterpolationBackground,
-#         )
+        # below ~3 deg the data is direct beam / beamstop scatter, which no
+        # smooth background can follow (it dominated chi^2). Si 111 is at ~15 deg.
+        two_theta_min = 5.0
 
-#         background = LinearInterpolationBackground.estimate(data.x, data.y, points=10)
+        data = ScatteringData.from_xye(
+            "/workspaces/XRPD-Toolbox/tests/data/i11/1410696_summed_mythen3.xye",
+            #  "/workspaces/outputs/1429744_summed_mythen3.xye",
+            x_unit="tth",
+            data_type="xray",
+            wavelength=Parameter(value=wavelength, refine=True, bounds=[0, np.inf]),
+        )
+        data = data.trim_data(x_min=two_theta_min)
 
-#         model = ReitveldRefinement(
-#             data=data, background=background, structure=si_structure
-#         )
+        from xrpd_toolbox.fit_engine.background import ChebyshevBackground
 
-#         assert isinstance(model.background, Background)
-#         model.background.refine_none()
+        background = ChebyshevBackground.estimate(data.x, data.y, degree=12)
 
-#         print(model.get_refinement_parameters())
+        model = ReitveldRefinement(
+            data=data, background=background, structure=si_structure
+        )
 
-#         model.irf.refine_none()
+        # Si is the wavelength standard: for a cubic cell the peak positions only
+        # depend on wavelength / a, so the two cannot both be refined.
+        # Fix a (at the value in the CIF - set it to the certified value of the Si
+        # standard used) and refine the wavelength instead.
+        assert isinstance(model.structure, Structure)
+        lattice_a = model.structure.lattice.a
+        assert isinstance(lattice_a, Parameter)
+        lattice_a.refine = False
 
-#         updated, model, result = refine_model(model, plot=True)
+        # Refine in stages - refining everything at once from the starting
+        # values falls into a false minimum (Rwp ~40%)
+        irf = model.irf
 
-#         model.save(output_name)
+        # 1. scale, wavelength, zero and background with the peak shape fixed
+        irf.refine_none()
+        model.refine(plot=True, verbose=False)
 
-#         return model
+        # 2. + peak widths (Gaussian u, w and Lorentzian x, y)
+        irf.refine_all(keep_fixed=["v", "a"])
+        model.refine(plot=True, verbose=False)
 
-#     def test_load_refinement_and_refine():
-#         loaded_refinement = ReitveldRefinement.load(output_name)
+        # 3. + FCJ asymmetry
+        irf.refine_all(keep_fixed=["v"])
 
-#         loaded_refinement.calculate_profile()
-#         loaded_refinement.plot()
+        print(model.get_refinement_parameters())
 
-#         # refine_model(loaded_refinement)
+        model.refine(plot=True, verbose=False)
 
-#     model = test_refine_silicon()
-#     # test_load_refinement_and_refine()
+        rwp = calculate_rwp(model.calculate_profile(), data.y, data.e)
+        print(f"Rwp: {100 * rwp:.2f}%")
 
-#     two_theta = np.linspace(1, 70, 1000)
+        model.save(output_name)
 
-#     width = FCJPseudoVoigt().calculate_peak_widths(two_theta)[0]
+        return model
 
-#     plt.plot(two_theta, width)
-#     plt.show()
+    def test_load_refinement_and_refine():
+        loaded_refinement = ReitveldRefinement.load(output_name)
+
+        loaded_refinement.calculate_profile()
+        loaded_refinement.plot()
+
+        # refine_model(loaded_refinement)
+
+    model = test_refine_silicon()
+    # test_load_refinement_and_refine()
+
+    two_theta = np.linspace(1, 70, 1000)
+
+    width = FCJPseudoVoigt().calculate_peak_widths(two_theta)[0]
+
+    plt.plot(two_theta, width)
+    plt.show()

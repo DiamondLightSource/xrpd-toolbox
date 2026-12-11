@@ -210,6 +210,7 @@ class SampleAligner(Model[XYEData]):
             background=self.background.calculate(self.data.x),
             data_type="Sample_Alignment",
             markers=np.array([self.centre]),
+            filepath=self.data.filepath,
         )
 
         return plot_data
@@ -395,6 +396,7 @@ def sample_alignement(
     sample_centre_result.deparameterise_all()
 
     plot_data = best_model.get_plot_data()
+    # plot_data.plot()
 
     if beamline is not None:
         plot_data.publish(beamline=beamline)
@@ -486,22 +488,22 @@ if __name__ == "__main__":
 
     nexus_filepath = "/workspaces/outputs/i15-1/i15-1-98791.nxs"
 
-    sample_alignment_i15_1(nexus_filepath, beamline=None)
+    # sample_alignment_i15_1(nexus_filepath, beamline=None)
 
-#     fake_sample_alignment_i15_1(
-#         nexus_filepath, position_path="/entry/instrument/tth/data", beamline=BEAMLINE
-#     )
+    # fake_sample_alignment_i15_1(
+    #     nexus_filepath, position_path="/entry/instrument/tth/data", beamline=BEAMLINE
+    # )
 
-#     folder = "/workspaces/xrpd-toolbox/src/xrpd_toolbox/i15_1/sample_alignment_data"
+    folder = "/workspaces/xrpd-toolbox/src/xrpd_toolbox/i15_1/sample_alignment_data"
 
-#     sample_alignment_files = [os.path.join(folder, f) for f in os.listdir(folder)]
+    sample_alignment_files = [os.path.join(folder, f) for f in os.listdir(folder)]
 
-#     print(sample_alignment_files)
+    print(sample_alignment_files)
 
-#     for filepath in sample_alignment_files:
-#         if ".csv" not in filepath:
-#             continue
+    for filepath in sample_alignment_files:
+        if ".csv" not in filepath:
+            continue
 
-#         sample_centre_result = sample_alignment(filepath, beamline=BEAMLINE)
+        sample_centre_result = sample_alignment_i15_1(filepath, beamline=None)
 
-#         # print(sample_centre_result)
+        # print(sample_centre_result)

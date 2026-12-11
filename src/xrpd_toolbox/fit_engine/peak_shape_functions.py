@@ -32,7 +32,7 @@ def caglioti_fwhm(
     return np.sqrt(u * tan_theta**2 + v * tan_theta + w)
 
 
-@njit
+@njit(cache=True)
 def extended_caglioti_fwhm(
     two_theta: np.ndarray | float,
     u: float,
@@ -50,7 +50,7 @@ def extended_caglioti_fwhm(
     )
 
 
-@njit
+@njit(cache=True)
 def lorentzian_fwhm(
     two_theta: np.ndarray | float,
     x: float,
@@ -61,7 +61,7 @@ def lorentzian_fwhm(
     return x / np.cos(theta) + y * np.tan(theta)
 
 
-@njit
+@njit(cache=True)
 def tchz_fwhm(
     two_theta: np.ndarray,
     u: float,
@@ -99,9 +99,9 @@ class IRF(RefinementBaseModel):
 class Cagloti(IRF):
     irf_type: Literal["Cagloti"] = "Cagloti"
 
-    u: float | Parameter = Field(default=Parameter(value=1))
+    u: float | Parameter = Field(default=Parameter(value=1, bounds=[0, np.inf]))
     v: float | Parameter = Field(default=Parameter(value=1))
-    w: float | Parameter = Field(default=Parameter(value=1))
+    w: float | Parameter = Field(default=Parameter(value=1, bounds=[0, np.inf]))
 
     def calculate(self, peak_centres: np.ndarray) -> np.ndarray:
         return caglioti_fwhm(
@@ -112,9 +112,9 @@ class Cagloti(IRF):
 class ExtendedCaglioti(IRF):
     irf_type: Literal["ExtendedCaglioti"] = "ExtendedCaglioti"
 
-    u: float | Parameter = Field(default=Parameter(value=1e-4))
+    u: float | Parameter = Field(default=Parameter(value=1e-4, bounds=[0, np.inf]))
     v: float | Parameter = Field(default=Parameter(value=0))
-    w: float | Parameter = Field(default=Parameter(value=1e-4))
+    w: float | Parameter = Field(default=Parameter(value=1e-4, bounds=[0, np.inf]))
     x: float | Parameter = Field(default=Parameter(value=1e-3))
     y: float | Parameter = Field(default=Parameter(value=0.0))
 
@@ -129,7 +129,7 @@ class ExtendedCaglioti(IRF):
         )
 
 
-@njit
+@njit(cache=True)
 def tchz_combine_fwhm(hg, hl):
     return (
         hg**5
@@ -141,7 +141,7 @@ def tchz_combine_fwhm(hg, hl):
     ) ** (1 / 5)
 
 
-@njit
+@njit(cache=True)
 def tchz_eta(hg, hl, h):
     r = hl / h
     return 1.36603 * r - 0.47719 * r**2 + 0.11116 * r**3
@@ -156,11 +156,11 @@ class TCHZ(IRF):
 
     irf_type: Literal["TCHZ"] = "TCHZ"
 
-    u: float | Parameter = Field(default=Parameter(value=0.002))
+    u: float | Parameter = Field(default=Parameter(value=0.002, bounds=[0, np.inf]))
     v: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    w: float | Parameter = Field(default=Parameter(value=0.0006))
-    x: float | Parameter = Field(default=Parameter(value=0.003))
-    y: float | Parameter = Field(default=Parameter(value=0.01))
+    w: float | Parameter = Field(default=Parameter(value=0.0006, bounds=[0, np.inf]))
+    x: float | Parameter = Field(default=Parameter(value=0.003, bounds=[0, np.inf]))
+    y: float | Parameter = Field(default=Parameter(value=0.01, bounds=[0, np.inf]))
 
     def calculate_peak_widths(self, peak_centres: np.ndarray):
         hg = caglioti_fwhm(
@@ -235,7 +235,7 @@ class ModifiedPearsonVII(IRF):
         default=Parameter(value=-1e-1, refine=False)
     )  # optional fixed offset
     w: float | Parameter = Field(
-        default=Parameter(value=5e-3)
+        default=Parameter(value=5e-3, bounds=[0, np.inf])
     )  # instrument broadening term
 
     def calculate_peak_widths(self, peak_centres: np.ndarray):
@@ -305,13 +305,15 @@ class FCJPseudoVoigt(IRF):
 
     irf_type: Literal["FCJ_PV"] = "FCJ_PV"
 
-    u: float | Parameter = Field(default=Parameter(value=0.002))
+    u: float | Parameter = Field(default=Parameter(value=0.002, bounds=[0, np.inf]))
     v: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    w: float | Parameter = Field(default=Parameter(value=0.0006))
-    x: float | Parameter = Field(default=Parameter(value=0.003))
-    y: float | Parameter = Field(default=Parameter(value=0.01))
+    w: float | Parameter = Field(default=Parameter(value=0.0006, bounds=[0, np.inf]))
+    x: float | Parameter = Field(default=Parameter(value=0.003, bounds=[0, np.inf]))
+    y: float | Parameter = Field(default=Parameter(value=0.01, bounds=[0, np.inf]))
 
-    a: float | Parameter = Field(default=Parameter(value=0.0))  # FCJ asymmetry
+    a: float | Parameter = Field(
+        default=Parameter(value=0.0, bounds=[0, np.inf])
+    )  # FCJ asymmetry
 
     def calculate_peak_widths(self, peak_centres: np.ndarray):
         hg = caglioti_fwhm(peak_centres, float(self.u), float(self.v), float(self.w))

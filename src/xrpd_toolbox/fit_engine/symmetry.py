@@ -166,12 +166,15 @@ class SpaceGroup(XRPDBaseModel):
         coords = np.char.split(ops, ",")
 
         # Split each coordinate into terms (e.g. "x+1/4" -> ["x", "+1/4"])
-        terms = np.array([[c.split("+") for c in row] for row in coords], dtype=object)
+        # kept as plain lists: a np object array of these becomes a regular
+        # string array (and breaks np.char) when every term list has equal
+        # length, e.g. P1 ("x,y,z")
+        terms = [[c.split("+") for c in row] for row in coords]
 
         # ---------------------------------
         # FLATTEN TERMS
         # ---------------------------------
-        flat_terms = np.concatenate([t for row in terms for t in row])
+        flat_terms = np.array([term for row in terms for t in row for term in t])
 
         # ---------------------------------
         # IDENTIFY VARIABLES
@@ -215,7 +218,14 @@ class SpaceGroup(XRPDBaseModel):
         rotations = (
             np.stack([rx_sum, ry_sum, rz_sum], axis=1).reshape(n_ops, 3, 3).astype(int)
         )
-        translations = t_sum.reshape(n_ops, 3) % 1.0
+        translations = t_sum.reshape(n_ops, 3)
+
+        # The tables store translations rounded to 3 s.f. (0.667, 0.333, 1.17..).
+        # Crystallographic translations are all multiples of 1/12 (1/8 at most
+        # for some settings), so snap to the nearest 1/24 to recover exact values,
+        # otherwise the operations do not form a closed group and phases that
+        # should cancel exactly (systematic absences) leave residues ~1e-3.
+        translations = (np.round(translations * 24) / 24) % 1.0
 
         return rotations, translations
 
