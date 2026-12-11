@@ -1,7 +1,6 @@
-"""Rietveld refinement: a whole-pattern model of scattering data from a
-crystal structure, instrument resolution function and background."""
+"""Rietveld refinement: a whole-pattern model of scattering data from one or
+more crystalline phases, an instrument resolution function and a background."""
 
-from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +19,11 @@ from xrpd_toolbox.fit_engine.background import (
     Background,
     BackgroundType,
 )
-from xrpd_toolbox.fit_engine.crystal_structure import Structure
+from xrpd_toolbox.fit_engine.crystal_structure import Phase, Phases, Structure
 from xrpd_toolbox.fit_engine.fit_statistics import (
     calculate_chi_squared,
+    calculate_expected_r_factor,
+    calculate_goodness_of_fit,
     calculate_reduced_chi_squared,
     calculate_rp,
     calculate_rwp,
@@ -44,16 +45,24 @@ from xrpd_toolbox.utils.unit_conversion import (
 class Profile(XRPDBaseModel):
     """The calculated pattern: what ReitveldRefinement.calculate_profile produced.
 
-    intensity is the calculated y at each data x (peaks * scale + background).
-    reflections are the peaks (hkl and positions) inside the data range."""
+    intensity is the calculated y at each data x (all phases + background).
+    reflections are each phase's peaks (hkl and positions) inside the data
+    range, in the same order as the phases."""
 
     intensity: SerialisableNDArray = Field(repr=False)
-    reflections: Reflections = Field(repr=False)
+    reflections: list[Reflections] = Field(repr=False)
 
 
 class ReitveldRefinement(Model[ScatteringData]):
-    phase_scale: int | float | Parameter = Parameter(value=1, bounds=[0, np.inf])
-    structure: Structure | list[Structure]
+    """A whole-pattern model of the data:
+
+        y_calc = sum_i(S_i * peaks_i) + background
+
+    where peaks_i is the pattern of phase i and S_i its scale. There is no
+    separate overall scale (it would be 100% correlated with the phase scales).
+    weight_fractions gives the amount of each phase."""
+
+    phases: Phases
     zero_offset: int | float | Parameter = Parameter(value=0, bounds=[-10, 10])
     irf: IntrumentResolutionFunction = Field(default=FCJPseudoVoigt())
     background: np.ndarray | float | int | BackgroundType | Parameter = Parameter(
@@ -66,52 +75,34 @@ class ReitveldRefinement(Model[ScatteringData]):
         default=None, repr=False
     )  # the calculated pattern, updated each time calculate_profile is run
 
-    """How can we divide down a reitveld refinement -
-    peaks pos/intensity, peak width function, background, detecor parameters
-    """
-
-    def load_cif(self, cif_filepath: str | Path) -> Structure | list[Structure]:
-        new_structure = Structure.load_from_cif(cif_filepath)
-
-        if isinstance(self.structure, Structure):
-            self.structure = [self.structure, new_structure]
-        elif isinstance(self.structure, list):
-            self.structure.append(new_structure)
-        else:
-            self.structure = new_structure
-
-        return self.structure
-
-    def save_cif(self, output_path: str | Path):
-        """Saves the structure to a CIF file."""
-        assert self.structure is not None
-        raise NotImplementedError("CIF writing not implemented yet")
-
-    def calculate_peaks(self):
-        if isinstance(self.structure, Structure):
-            return self.structure.calculate_reflections()
-        elif isinstance(self.structure, Collection):
-            raise NotImplementedError("Multiple phase calculation not implemented yet")
-        else:
-            raise Exception("Unknown structure")
-
     def model_post_init(self, __context: Any):
         super().model_post_init(__context)
 
         # the absolute scale of the calculated intensities depends on the
-        # structure and the counting time, so a fixed default can be many
-        # orders of magnitude out. Start from a least-squares estimate instead,
-        # unless the scale was given (or loaded from a saved refinement).
-        if "phase_scale" not in self.model_fields_set and isinstance(
-            self.structure, Structure
-        ):
-            self.estimate_phase_scale()
+        # structures and the counting time, so the starting phase scales can be
+        # many orders of magnitude out. Before anything has been calculated,
+        # scale them to fit the data (keeping their ratios, so the weight
+        # fractions are unchanged). A saved refinement keeps its scales.
+        if self.profile is None and len(self.phases) > 0:
+            self.estimate_scale()
 
-    def estimate_phase_scale(self) -> float:
-        """Set phase_scale to the least-squares best scale of the calculated
-        peaks to the background-subtracted data, keeping everything else fixed.
+    def add_cif(
+        self, cif_filepath: str | Path, weight_fraction: float | None = None
+    ) -> Phase:
+        """Add a phase from a cif file at weight_fraction of the sample, eg.
+        0.1 for 10%, keeping the ratios of the existing phases."""
+        return self.phases.add_cif(cif_filepath, weight_fraction=weight_fraction)
 
-        Returns the new scale."""
+    def save_cif(self, output_path: str | Path):
+        """Saves the structures to CIF files."""
+        raise NotImplementedError("CIF writing not implemented yet")
+
+    def estimate_scale(self) -> float:
+        """Multiply every phase scale by the least-squares best factor to fit
+        the calculated peaks to the background-subtracted data, keeping their
+        ratios (so the weight fractions) and everything else fixed.
+
+        Returns the factor the scales were multiplied by."""
         peaks, _ = self._calculate_peak_profile()
 
         y_minus_background = self.data.y - self._calculate_background()
@@ -123,10 +114,11 @@ class ReitveldRefinement(Model[ScatteringData]):
         if not np.isfinite(scale) or scale <= 0:
             scale = 1.0  # no peaks in range, or nothing above background
 
-        if isinstance(self.phase_scale, Parameter):
-            self.phase_scale.value = scale
-        else:
-            self.phase_scale = scale
+        for phase in self.phases:
+            if isinstance(phase.scale, Parameter):
+                phase.scale.value = float(phase.scale) * scale
+            else:
+                phase.scale = float(phase.scale) * scale
 
         return scale
 
@@ -137,18 +129,16 @@ class ReitveldRefinement(Model[ScatteringData]):
             return float(self.background)
         return self.background
 
-    def _calculate_peak_profile(self) -> tuple[np.ndarray, Reflections]:
-        """The unscaled peak intensity at each data x, and the reflections
-        inside the data range."""
-        if not isinstance(self.structure, Structure):
-            raise NotImplementedError("Not yet implemented for mullti-phase patterns")
-
-        hkl, f_abs, peak_centres_tthdeg, intensity = (
-            self.structure.calculate_reflections(float(self.data.wavelength))
+    def _calculate_phase_peaks(
+        self, structure: Structure
+    ) -> tuple[np.ndarray, Reflections]:
+        """One phase's unscaled peak intensity at each data x, and its
+        reflections inside the data range."""
+        hkl, _, peak_centres_tthdeg, intensity = structure.calculate_reflections(
+            float(self.data.wavelength)
         )
 
         zero_offset = float(self.zero_offset)
-        zero_offset_x = self.data.x - zero_offset
 
         # peak centres are calculated on the zero-corrected axis, so shift them
         # back onto the data axis, and keep only those inside the data range
@@ -156,20 +146,34 @@ class ReitveldRefinement(Model[ScatteringData]):
             hkl=hkl, positions=peak_centres_tthdeg + zero_offset
         ).in_range(float(np.min(self.data.x)), float(np.max(self.data.x)))
 
-        calculated_intensity = self.irf.calculate_profile(
-            x=zero_offset_x,
+        peaks = self.irf.calculate_profile(
+            x=self.data.x - zero_offset,
             peak_centres=peak_centres_tthdeg,
             peak_intensities=intensity,
         )
 
-        return calculated_intensity, reflections
+        return peaks, reflections
+
+    def _calculate_peak_profile(self) -> tuple[np.ndarray, list[Reflections]]:
+        """The fraction-weighted sum of every phase's peaks (everything but the
+        background), and each phase's reflections."""
+        if len(self.phases) == 0:
+            raise ValueError("The refinement has no phases")
+
+        total = np.zeros_like(self.data.x, dtype=float)
+        reflections = []
+
+        for phase in self.phases:
+            peaks, phase_reflections = self._calculate_phase_peaks(phase.structure)
+            total += float(phase.scale) * peaks
+            reflections.append(phase_reflections)
+
+        return total, reflections
 
     def calculate_profile(self) -> np.ndarray:
         calculated_intensity, reflections = self._calculate_peak_profile()
 
-        intensity = (
-            calculated_intensity * float(self.phase_scale)
-        ) + self._calculate_background()
+        intensity = calculated_intensity + self._calculate_background()
 
         self.profile = Profile(intensity=intensity, reflections=reflections)
 
@@ -178,7 +182,19 @@ class ReitveldRefinement(Model[ScatteringData]):
     def peak_positions(self) -> np.ndarray | None:
         if self.profile is None:
             return None
-        return self.profile.reflections.positions
+        return np.concatenate([r.positions for r in self.profile.reflections])
+
+    @computed_field
+    @property
+    def weight_fractions(self) -> list[float]:
+        """Mass fraction of each phase, in the same order as phases
+        (see Phases.weight_fractions)"""
+        if len(self.phases) == 0:
+            return []
+        try:
+            return self.phases.weight_fractions.tolist()
+        except ValueError:  # every scale is zero
+            return [np.nan] * len(self.phases)
 
     @computed_field
     @property
@@ -229,6 +245,33 @@ class ReitveldRefinement(Model[ScatteringData]):
             y_obs=self.data.y,
         )
 
+    @computed_field
+    @property
+    def rexp(self) -> float:
+        """Expected R-factor, in %: the best Rwp the counting statistics allow
+        with this many refined parameters"""
+        return 100 * calculate_expected_r_factor(
+            y_obs=self.data.y,
+            n_parameters=len(self.get_refinement_parameters()),
+            y_obs_error=self.data.e,
+        )
+
+    @computed_field
+    @property
+    def goof(self) -> float:
+        """Goodness of fit, Rwp / Rexp = sqrt(reduced chi-squared). 1 is a fit
+        as good as the counting statistics allow (inf before a profile is
+        calculated)"""
+        if self.profile is None:
+            return np.inf
+
+        return calculate_goodness_of_fit(
+            y_calc=self.profile.intensity,
+            y_obs=self.data.y,
+            n_parameters=len(self.get_refinement_parameters()),
+            y_obs_error=self.data.e,
+        )
+
     def calculate_residual(self) -> np.ndarray:
         # http://pd.chem.ucl.ac.uk/pdnn/refine1/practice.htm
 
@@ -258,7 +301,6 @@ if __name__ == "__main__":
 
     def test_refine_silicon():
         cif_filepath = "/workspaces/XRPD-Toolbox/cifs/Si.cif"
-        si_structure = Structure.load_from_cif(cif_filepath)
 
         beam_energy = 15
         wavelength = beam_energy_to_wavelength(beam_energy)
@@ -281,14 +323,14 @@ if __name__ == "__main__":
         background = ChebyshevBackground.estimate(data.x, data.y, degree=12)
 
         model = ReitveldRefinement(
-            data=data, background=background, structure=si_structure
+            data=data, background=background, phases=Phases.from_cif(cif_filepath)
         )
 
         # Si is the wavelength standard: for a cubic cell the peak positions only
         # depend on wavelength / a, so the two cannot both be refined.
         # Fix a (at the value in the CIF - set it to the certified value of the Si
         # standard used) and refine the wavelength instead.
-        model.get_param_by_path("structure.lattice.a").refine = False
+        model.get_param_by_path("phases[0].structure.lattice.a").refine = False
 
         # Refine in stages - refining everything at once from the starting
         # values falls into a false minimum (Rwp ~40%)

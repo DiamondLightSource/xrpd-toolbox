@@ -333,10 +333,57 @@ def test_refine_all_keep_fixed_switches_those_parameters_off():
     assert model.nested.c.refine is True
 
 
-def test_irf_width_parameters_are_bounded_non_negative():
-    from xrpd_toolbox.fit_engine.peak_shape_functions import FCJPseudoVoigt
+@pytest.mark.parametrize(
+    "irf_type, non_negative, unbounded",
+    [
+        ("FCJPseudoVoigt", ["w", "x", "y", "a"], ["u", "v"]),
+        ("TCHZ", ["w", "x", "y"], ["u", "v"]),
+        ("Cagloti", ["w"], ["u", "v"]),
+        ("ExtendedCaglioti", ["w"], ["u", "v", "x", "y"]),
+        ("ModifiedPearsonVII", ["w"], ["u", "v", "m0", "m1", "m2"]),
+    ],
+)
+def test_irf_bounds(irf_type, non_negative, unbounded):
+    """w (low-angle width^2), size/strain broadening and asymmetry are >= 0;
+    u and v can be negative, as only the total width^2 must be >= 0"""
+    from xrpd_toolbox.fit_engine import peak_shape_functions
 
-    irf = FCJPseudoVoigt()
-    for name in ["u", "w", "x", "y", "a"]:
-        assert getattr(irf, name).bounds == [0, np.inf]
-    assert irf.get_param_by_path("v").bounds == [-np.inf, np.inf]
+    irf = getattr(peak_shape_functions, irf_type)()
+    for name in non_negative:
+        assert irf.get_param_by_path(name).bounds == [0, np.inf], name
+    for name in unbounded:
+        assert irf.get_param_by_path(name).bounds == [-np.inf, np.inf], name
+
+
+@pytest.mark.parametrize("irf_type", ["FCJPseudoVoigt", "TCHZ"])
+def test_negative_gaussian_width_squared_gives_a_finite_profile(irf_type):
+    from xrpd_toolbox.fit_engine import peak_shape_functions
+
+    # u tan^2 + v tan + w < 0 at high angle, and no Lorentzian broadening
+    irf = getattr(peak_shape_functions, irf_type)(u=-1e-3, v=0.0, w=1e-4, x=0.0, y=0.0)
+    x = np.linspace(5, 120, 5000)
+    centres = np.array([10.0, 60.0, 110.0])
+
+    fwhm, eta = irf.calculate_peak_widths(centres)
+    assert np.all(np.isfinite(fwhm)) and np.all(fwhm > 0)
+    assert np.all(np.isfinite(eta))
+
+    profile = irf.calculate_profile(x, centres, np.ones(3))
+    assert np.all(np.isfinite(profile))
+
+
+def test_negative_caglioti_width_squared_gives_zero_not_nan():
+    from xrpd_toolbox.fit_engine.peak_shape_functions import (
+        caglioti_fwhm,
+        extended_caglioti_fwhm,
+    )
+
+    two_theta = np.array([10.0, 60.0, 110.0])
+
+    fwhm = caglioti_fwhm(two_theta, u=-1e-3, v=0.0, w=1e-4)
+    assert np.all(np.isfinite(fwhm))
+    assert fwhm[0] > 0 and fwhm[-1] == 0  # negative width^2 at high angle
+
+    fwhm = extended_caglioti_fwhm(two_theta, -1e-3, 0.0, 1e-4, 0.0, 0.0)
+    assert np.all(np.isfinite(fwhm))
+    assert fwhm[0] > 0 and fwhm[-1] == 0
