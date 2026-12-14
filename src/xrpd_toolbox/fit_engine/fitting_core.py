@@ -380,6 +380,7 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
         bounds: Sequence[tuple[float, float]] | None = None,
         plot: bool = False,
         plot_every: int = 10,
+        block: bool = True,
         step_time: float | None = None,
         max_nfev: int = 1000,
         maxiter: int | None = None,
@@ -397,6 +398,7 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
             bounds=bounds,
             plot=plot,
             plot_every=plot_every,
+            block=block,
             step_time=step_time,
             max_nfev=max_nfev,
             maxiter=maxiter,
@@ -615,6 +617,7 @@ def refine_model(
     bounds: Sequence[tuple[float, float]] | None = None,
     plot: bool = False,
     plot_every: int = 10,
+    block: bool = True,
     step_time: float | None = None,
     max_nfev: int = 1000,
     maxiter: int | None = None,
@@ -640,6 +643,11 @@ def refine_model(
         If True, show a live refinement plot.
     plot_every : int, optional
         Update the plot every N iterations.
+    block : bool, optional
+        If True (default), when plotting, wait at the end until the final plot
+        is closed. If False, show the final plot and return straight away
+        (the window stays open, eg. to compare stages of a refinement; call
+        plt.show() later to keep them open at the end of a script).
     step_time : Optional[float], optional
         Time in seconds to pause during each optimization evaluation.
     max_nfev : int, optional
@@ -788,12 +796,17 @@ def refine_model(
     }
 
     if plot and plot_state is not None:
-        # show the final (refined) profile, then leave the window open
-        # until the user closes it
+        # show the final (refined) profile, then (if block) leave the window
+        # open until the user closes it
         update_plot(optimized_model, plot_state)
         _annotate_final_plot(optimized_model, plot_state, n_parameters=len(parameters))
         plt.ioff()
-        plt.show()
+        if block:
+            plt.show()
+        else:
+            # shows the window (show(block=False)) and draws it now, as
+            # nothing else will until the next plot or plt.show()
+            plt.pause(0.001)
 
     return updated, optimized_model, result
 

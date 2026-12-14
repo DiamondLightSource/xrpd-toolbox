@@ -1,0 +1,99 @@
+"""The calculated pattern of a Rietveld refinement, and everything it was
+calculated from: each phase's reflections (hkl, positions, intensities,
+widths) and pattern, and the background.
+
+ReitveldRefinement.calculate_profile builds a Profile, ProfileCorrections
+then modify it (eg. intensities, positions), and finally the peaks are
+calculated from the corrected reflections.
+"""
+
+import numpy as np
+from pydantic import Field, model_validator
+
+from xrpd_toolbox.core import SerialisableNDArray, XRPDBaseModel
+from xrpd_toolbox.fit_engine.reflections import Reflections
+
+
+class PhaseProfile(XRPDBaseModel):
+    """One phase's reflections and its contribution to the pattern.
+
+    Per reflection (merged peak) i:
+        hkl[i]              every hkl at that position (symmetry equivalents)
+        bragg_two_theta[i]  the Bragg angle (degrees), from the structure alone
+        structure_factors[i]  |F| of the peak: the multiplicity-weighted rms
+                            |F| of its reflections (|F| itself when they are
+                            all symmetry equivalents)
+        multiplicities[i]   the number of reflections in the peak
+        positions[i]        where the peak is on the data axis: the Bragg angle
+                            plus the zero offset and any position corrections
+        intensities[i]      the integrated intensity: multiplicity * |F|^2 / V^2,
+                            Lorentz factor, phase scale and any intensity
+                            corrections
+        fwhm[i]             the peak width, from the IRF (once calculated)
+    pattern is the phase's calculated intensity at each x (zero until the
+    peaks are calculated).
+    """
+
+    name: str | None = None
+    hkl: list[SerialisableNDArray] = Field(repr=False)
+    bragg_two_theta: SerialisableNDArray = Field(repr=False)
+    structure_factors: SerialisableNDArray = Field(repr=False)
+    multiplicities: SerialisableNDArray = Field(repr=False)
+    positions: SerialisableNDArray = Field(repr=False)
+    intensities: SerialisableNDArray = Field(repr=False)
+    fwhm: SerialisableNDArray | None = Field(default=None, repr=False)
+    pattern: SerialisableNDArray = Field(repr=False)
+
+    @model_validator(mode="after")
+    def check_lengths(self):
+        n = len(self.hkl)
+        for name in [
+            "bragg_two_theta",
+            "structure_factors",
+            "multiplicities",
+            "positions",
+            "intensities",
+        ]:
+            if len(getattr(self, name)) != n:
+                raise ValueError(
+                    f"{n} reflections but {len(getattr(self, name))} {name}"
+                )
+        return self
+
+    def __len__(self) -> int:
+        return len(self.hkl)
+
+    def reflections(self) -> Reflections:
+        """hkl and positions of every reflection"""
+        return Reflections(hkl=self.hkl, positions=self.positions)
+
+
+class Profile(XRPDBaseModel):
+    """The calculated pattern: what ReitveldRefinement.calculate_profile
+    produced, and everything it was calculated from.
+
+    intensity (the calculated y at each x) is background + every phase's
+    pattern. phases are in the same order as the refinement's phases."""
+
+    x: SerialisableNDArray = Field(repr=False)
+    background: SerialisableNDArray = Field(repr=False)
+    phases: list[PhaseProfile] = Field(repr=False)
+
+    @property
+    def intensity(self) -> np.ndarray:
+        """The calculated pattern: background + every phase's pattern"""
+        total = np.array(self.background, dtype=float, copy=True)
+        for phase in self.phases:
+            total += phase.pattern
+        return total
+
+    @property
+    def reflections(self) -> list[Reflections]:
+        """Each phase's reflections inside the data range"""
+        x_min, x_max = float(np.min(self.x)), float(np.max(self.x))
+        return [phase.reflections().in_range(x_min, x_max) for phase in self.phases]
+
+    @property
+    def peak_positions(self) -> np.ndarray:
+        """Positions of every phase's reflections inside the data range"""
+        return np.concatenate([r.positions for r in self.reflections] or [np.zeros(0)])

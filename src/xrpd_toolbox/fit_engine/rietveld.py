@@ -379,11 +379,11 @@ if __name__ == "__main__":
 
         # 1. scale, wavelength, zero and background with the peak shape fixed
         model.irf.refine_none()
-        model.refine(plot=True, verbose=False)
+        model.refine(plot=True, verbose=False, block=False)
 
         # 2. + peak widths (Gaussian u, w and Lorentzian x, y)
         model.irf.refine_none(keep_refined=["u", "w", "x", "y"])
-        model.refine(plot=True, verbose=False)
+        model.refine(plot=True, verbose=False, block=False)
 
         # 3. + axial divergence asymmetry (S/L; H/L is fixed as the two are
         # strongly correlated), sample displacement and the Si displacement
