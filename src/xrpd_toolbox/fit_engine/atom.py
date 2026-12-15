@@ -2,7 +2,8 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Annotated, Any, Self, SupportsIndex, cast
 
 import numpy as np
-from pydantic import BeforeValidator, PrivateAttr, model_validator
+from pydantic import BeforeValidator, GetCoreSchemaHandler, PrivateAttr, model_validator
+from pydantic_core import core_schema
 
 from xrpd_toolbox.core import (
     Expression,
@@ -123,6 +124,23 @@ class Atom(XRPDBaseModel):
         """Fractional coordinates"""
         return np.array([float(self.x), float(self.y), float(self.z)])
 
+    # refine (or with refine=False, fix) these parameters. Those constrained
+    # by the site symmetry are left as they are
+
+    def refine_xyz(self, refine: bool = True) -> None:
+        _refine([self.x, self.y, self.z], refine)
+
+    def refine_b_iso(self, refine: bool = True) -> None:
+        _refine([self.b_iso], refine)
+
+    def refine_occupancy(self, refine: bool = True) -> None:
+        _refine([self.occupancy], refine)
+
+    def refine_u_aniso(self, refine: bool = True) -> None:
+        """Nothing without anisotropic U"""
+        if self.u_aniso is not None:
+            _refine(self.u_aniso, refine)
+
 
 def site_symmetry(
     rotations: np.ndarray, translations: np.ndarray, xyz: np.ndarray, tol=1e-3
@@ -176,6 +194,13 @@ class Atoms(list[Atom]):
     # matrix, set by the Structure: None until then
     symmetry: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
 
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        # validate and serialise as list[Atom], then wrap the list in Atoms
+        return core_schema.no_info_after_validator_function(cls, handler(list[Atom]))
+
     def constrain(self) -> None:
         """Constrain each atom to its site symmetry (see
         constrain_special_positions)"""
@@ -205,3 +230,28 @@ class Atoms(list[Atom]):
     def __setitem__(self, index: Any, atom: Any) -> None:
         super().__setitem__(index, atom)
         self._added()
+
+    # refine (or with refine=False, fix) one kind of parameter of every atom
+    # (see Atom.refine_xyz etc.)
+
+    def refine_xyz(self, refine: bool = True) -> None:
+        for atom in self:
+            atom.refine_xyz(refine)
+
+    def refine_b_isos(self, refine: bool = True) -> None:
+        for atom in self:
+            atom.refine_b_iso(refine)
+
+    def refine_occupancies(self, refine: bool = True) -> None:
+        for atom in self:
+            atom.refine_occupancy(refine)
+
+    def refine_u_aniso(self, refine: bool = True) -> None:
+        for atom in self:
+            atom.refine_u_aniso(refine)
+
+
+def _refine(parameters: Iterable[Parameter], refine: bool) -> None:
+    for parameter in parameters:
+        if not parameter.is_constrained:
+            parameter.refine = refine

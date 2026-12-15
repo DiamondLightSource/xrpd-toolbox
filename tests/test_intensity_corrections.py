@@ -10,12 +10,14 @@ from xrpd_toolbox.fit_engine.intensity_corrections import (
     lorentz_factor,
     lorentz_polarisation,
     polarisation_factor,
+    surface_roughness,
 )
 from xrpd_toolbox.fit_engine.profile_corrections import (
     CapillaryAbsorption,
     Polarisation,
     ProfileCorrection,
     SampleDisplacement,
+    SurfaceRoughness,
 )
 from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
 
@@ -47,6 +49,41 @@ def test_capillary_absorption():
     # Hewat's expansion at theta -> 0, muR = 0.5
     assert capillary_absorption(np.array([0.0]), 0.5)[0] == pytest.approx(
         np.exp(-1.7133 * 0.5 + 0.0927 * 0.25)
+    )
+
+
+def test_surface_roughness():
+    # a smooth surface, and 1 at 2theta = 180 whatever the roughness
+    np.testing.assert_allclose(surface_roughness(THETA, 0.5, 0.0), 1.0)
+    np.testing.assert_allclose(surface_roughness(THETA, 1.0, 0.7), 1.0)
+    assert surface_roughness(np.array([np.pi / 2]), 0.3, 0.7)[0] == pytest.approx(1)
+
+    rough = surface_roughness(THETA, 0.3, 0.7)
+    assert np.all((rough > 0) & (rough < 1))
+    # roughness reduces low angles most
+    assert np.all(np.diff(rough) > 0)
+    np.testing.assert_allclose(
+        rough,
+        (0.3 + 0.7 * np.exp(-0.7 / np.sin(THETA))) / (0.3 + 0.7 * np.exp(-0.7)),
+    )
+
+
+def test_surface_roughness_starts_smooth_and_corrects_the_intensities():
+    def intensities(model: ReitveldRefinement) -> np.ndarray:
+        model.calculate_profile()
+        assert model.profile is not None
+        return model.profile.phases[0].intensities
+
+    roughness = SurfaceRoughness()
+    smooth = intensities(make_model(corrections=[]))
+    model = make_model(corrections=[roughness])
+    np.testing.assert_allclose(intensities(model), smooth)
+
+    roughness.q.value = 0.5
+    assert model.profile is not None
+    theta = np.radians(model.profile.phases[0].bragg_two_theta / 2)
+    np.testing.assert_allclose(
+        intensities(model), smooth * surface_roughness(theta, 0.5, 0.5)
     )
 
 

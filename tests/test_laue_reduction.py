@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.fit_engine.atom import Atom
+from xrpd_toolbox.fit_engine.atom import Atom, Atoms
 from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.fit_engine.lattice import (
     HexagonalLattice,
@@ -21,11 +21,11 @@ from xrpd_toolbox.fit_engine.reflections import hkl_laue_reduction
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
 
-def atoms(elements, xyz) -> list[Atom]:
-    return [
+def atoms(elements, xyz) -> Atoms:
+    return Atoms(
         Atom(label=f"{e}{i}", element=e, x=x, y=y, z=z)
         for i, (e, (x, y, z)) in enumerate(zip(elements, xyz, strict=True))
-    ]
+    )
 
 
 STRUCTURES = {

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from xrpd_toolbox.core import Parameter, ScatteringData
-from xrpd_toolbox.fit_engine.atom import Atom
+from xrpd_toolbox.fit_engine.atom import Atom, Atoms
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
 from xrpd_toolbox.fit_engine.crystal_structure import Phases, Structure
 from xrpd_toolbox.fit_engine.lattice import CubicLattice
@@ -27,10 +27,10 @@ def cubic(xyz, u_aniso=None, spacegroup="Pm-3m") -> Structure:
     return Structure(
         spacegroup=spacegroup,
         lattice=CubicLattice(a=4.0),
-        atoms=[
+        atoms=Atoms(
             Atom(label=f"A{i}", element="Si", x=x, y=y, z=z, u_aniso=u_aniso)
             for i, (x, y, z) in enumerate(xyz)
-        ],
+        ),
     )
 
 
@@ -77,6 +77,32 @@ def test_dependent_coordinates_follow_the_free_one():
 def test_a_general_position_is_free():
     structure = cubic([[0.1, 0.2, 0.35]], spacegroup="P1")
     assert free(xyz(structure.atoms[0])) == [True, True, True]
+
+
+def test_atoms_refine_one_kind_of_parameter_of_every_atom():
+    """LaB6: La at 0, 0, 0 and B at x, 1/2, 1/2"""
+    atoms = Structure.load_from_cif(CIF_DIR / "Lab6.cif").atoms
+    lanthanum, boron = atoms
+
+    atoms.refine_xyz()
+    # only the coordinates the site symmetry leaves free
+    assert [p.refine for p in xyz(lanthanum)] == [False, False, False]
+    assert [p.refine for p in xyz(boron)] == [True, False, False]
+    assert not any(atom.b_iso.refine or atom.occupancy.refine for atom in atoms)
+
+    atoms.refine_b_isos()
+    atoms.refine_occupancies()
+    assert all(atom.b_iso.refine and atom.occupancy.refine for atom in atoms)
+
+    atoms.refine_xyz(False)
+    assert not boron.x.refine
+
+    # La's site (m-3m) makes U isotropic: only U11 is free
+    lanthanum.u_aniso = [0.01, 0.01, 0.01, 0, 0, 0]
+    atoms.refine_u_aniso()
+    u_aniso = lanthanum.u_aniso
+    assert u_aniso is not None
+    assert [p.refine for p in u_aniso] == [True] + [False] * 5
 
 
 def test_a_site_slightly_off_its_special_position_is_moved_onto_it():

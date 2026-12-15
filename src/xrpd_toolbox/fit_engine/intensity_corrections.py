@@ -1,6 +1,6 @@
 """Corrections applied to reflection intensities that depend on the instrument
-and sample rather than the crystal structure: Lorentz, polarisation and
-absorption."""
+and sample rather than the crystal structure: Lorentz, polarisation,
+absorption and surface roughness."""
 
 import numpy as np
 
@@ -47,3 +47,15 @@ def capillary_absorption(theta: np.ndarray, mu_r: float) -> np.ndarray:
     """
     sin2 = np.sin(theta) ** 2
     return np.exp(-(1.7133 - 0.0368 * sin2) * mu_r + (0.0927 + 0.375 * sin2) * mu_r**2)
+
+
+def surface_roughness(theta: np.ndarray, p: float, q: float) -> np.ndarray:
+    """Surface roughness of a flat plate (Bragg-Brentano) sample, theta in
+    radians (Suortti, J. Appl. Cryst. 5, 325 (1972)), as 1 at 2theta = 180:
+
+        SR = (p + (1 - p) exp(-q / sin theta)) / (p + (1 - p) exp(-q))
+
+    A rough surface reduces low-angle intensities most, like a negative B.
+    q = 0 (or p = 1) is a smooth surface.
+    """
+    return (p + (1 - p) * np.exp(-q / np.sin(theta))) / (p + (1 - p) * np.exp(-q))

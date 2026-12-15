@@ -46,6 +46,7 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     ProfileCorrection,
     ProfileCorrectionType,
     SampleDisplacement,
+    SurfaceRoughness,
     SystematicShifts,
 )
 from xrpd_toolbox.utils.unit_conversion import (
@@ -515,20 +516,22 @@ if __name__ == "__main__":
                 Polarisation(fraction=0.5),
                 # flat plate aberrations: displacement and transparency
                 SystematicShifts(),
+                SurfaceRoughness(),
             ],
         )
         phase = model.phases[0]
-        gadolinium, *light_atoms = phase.structure.atoms
+        atoms = phase.structure.atoms
+        gadolinium = atoms[0]
 
         def step(*parameters) -> None:
             """Refine these too (with everything from the earlier steps)"""
             model.refine_parameters(*parameters)
             model.refine_model(verbose=False)
-            print(f"{list(parameters)} Rwp {model.rwp:.3f}%")
+            print(f"{len(model.free_parameters())} free, Rwp {model.rwp:.3f}%")
 
         # the cif's "B_iso" values (~0.01) are U, not B: start every atom
         # from a typical B instead
-        for atom in phase.structure.atoms:
+        for atom in atoms:
             atom.b_iso = 0.5
 
         model.refine_none()
@@ -541,14 +544,23 @@ if __name__ == "__main__":
         step(shifts.sycos, shifts.sysin)
         # Berar-Baldinozzi asymmetry, mostly from axial divergence
         step(irf.p1, irf.p2)
-        # Gd scatters most of the X-rays (Z = 64): its position first, then an
-        # overall B (Gd's). Expect B ~0: absorption and surface roughness in
-        # a flat plate of a strongly absorbing sample lower B
-        step(gadolinium.x, gadolinium.y, gadolinium.z)
-        step(gadolinium.b_iso)
-        # C and O: X-rays see them much less than Gd, so they are less well
-        # determined - compare the shifts with the single crystal structure
-        step(*[p for atom in light_atoms for p in (atom.x, atom.y, atom.z)])
+        # Gd scatters most of the X-rays (Z = 64): its position first
+        gadolinium.refine_xyz()
+        step()
+        # surface roughness, which in a flat plate of a strongly absorbing
+        # sample otherwise drives B to 0. It and B are almost fully
+        # correlated: refine it with B at a typical value, then fix it
+        roughness = model.get_correction(SurfaceRoughness)
+        step(roughness.p, roughness.q)
+        model.fix_parameters(roughness)
+        gadolinium.refine_b_iso()
+        step()
+        # then C and O: X-rays see them much less than Gd, so they are less
+        # well determined - compare the shifts with the single crystal structure
+        atoms.refine_xyz()
+        step()
+        atoms.refine_b_isos()
+        step()
 
         print(model.get_refinement_parameters())
         return model

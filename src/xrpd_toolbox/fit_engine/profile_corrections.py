@@ -15,14 +15,11 @@ apply (to change anything else in the Profile). Its Refinable fields are
 refined like any other parameter, and it is saved and loaded like the
 built-in corrections (see Component), eg.
 
-    class SurfaceRoughness(ProfileCorrection):
-        p: Refinable = refinable(value=0.1, bounds=[0, 1])
-        q: Refinable = refinable(value=1.0)
+    class IntensityTilt(ProfileCorrection):
+        slope: Refinable = refinable(value=0)
 
         def correct_intensities(self, two_theta, intensities):
-            s = np.sin(np.radians(two_theta / 2))
-            p, q = float(self.p), float(self.q)
-            return intensities * (1 - p * (np.exp(-q / s) - np.exp(-q)))
+            return intensities * (1 + float(self.slope) * two_theta)
 """
 
 from typing import Annotated, ClassVar, Literal
@@ -34,6 +31,7 @@ from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
 from xrpd_toolbox.fit_engine.intensity_corrections import (
     capillary_absorption,
     polarisation_factor,
+    surface_roughness,
 )
 from xrpd_toolbox.fit_engine.profile import Profile
 
@@ -106,6 +104,24 @@ class CapillaryAbsorption(ProfileCorrection):
     ) -> np.ndarray:
         theta = np.radians(two_theta / 2)
         return intensities * capillary_absorption(theta, float(self.mu_r))
+
+
+class SurfaceRoughness(ProfileCorrection):
+    """Surface roughness of a flat plate (Bragg-Brentano) sample (Suortti, see
+    surface_roughness), which reduces low-angle intensities most. Strongly
+    correlated with B_iso: a rough, strongly absorbing sample otherwise
+    refines B too low (even to 0). Starts smooth (q = 0)."""
+
+    correction_type: Literal["surface_roughness"] = "surface_roughness"
+
+    p: Refinable = refinable(value=0.5, bounds=[0, 1])
+    q: Refinable = refinable(value=0, bounds=[0, np.inf])
+
+    def correct_intensities(
+        self, two_theta: np.ndarray, intensities: np.ndarray
+    ) -> np.ndarray:
+        theta = np.radians(two_theta / 2)
+        return intensities * surface_roughness(theta, float(self.p), float(self.q))
 
 
 class SampleDisplacement(ProfileCorrection):

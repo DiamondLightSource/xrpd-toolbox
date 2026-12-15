@@ -6,12 +6,11 @@ import re
 from collections.abc import Callable, Sequence
 from functools import cached_property
 from pathlib import Path
-from typing import Annotated, Any, Literal, NamedTuple, TypeAlias, TypeVar
+from typing import Any, Literal, NamedTuple, TypeAlias, TypeVar
 
 import matplotlib.pyplot as plt
 import numpy as np
 from pydantic import (
-    AfterValidator,
     Field,
     GetCoreSchemaHandler,
     PrivateAttr,
@@ -30,7 +29,7 @@ from xrpd_toolbox.core import (
     Refinable,
     refinable,
 )
-from xrpd_toolbox.fit_engine.atom import Atom, Atoms
+from xrpd_toolbox.fit_engine.atom import Atoms
 from xrpd_toolbox.fit_engine.background import (
     Background,
 )
@@ -367,7 +366,7 @@ class Structure(RefinementBaseModel):
     spacegroup: str = "P1"
     lattice: LatticeType
     # given as any list of Atom; held as Atoms, so added atoms are constrained
-    atoms: Annotated[list[Atom], AfterValidator(Atoms)]
+    atoms: Atoms
     name: str | None = None
     source: str | None = None
     # symmetry_operations: npt.NDArray[np.str_] | None = None

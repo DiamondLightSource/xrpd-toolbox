@@ -161,14 +161,14 @@ def test_shared_results_cannot_be_changed_by_a_caller():
 
 
 def low_symmetry_structures() -> dict[str, Structure]:
-    from xrpd_toolbox.fit_engine.atom import Atom
+    from xrpd_toolbox.fit_engine.atom import Atom, Atoms
     from xrpd_toolbox.fit_engine.lattice import HexagonalLattice, MonoclinicLattice
 
     def atoms(elements, xyz):
-        return [
+        return Atoms(
             Atom(label=f"{e}{i}", element=e, x=x, y=y, z=z)
             for i, (e, (x, y, z)) in enumerate(zip(elements, xyz, strict=True))
-        ]
+        )
 
     return {
         "P21/c": Structure(

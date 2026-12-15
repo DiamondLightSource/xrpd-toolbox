@@ -147,8 +147,8 @@ def test_refine_only_with_the_models_own_objects():
 # your own components
 
 
-class SurfaceRoughness(ProfileCorrection):
-    """Suortti's surface roughness correction: a user-defined correction"""
+class MyRoughness(ProfileCorrection):
+    """A user-defined surface roughness correction"""
 
     p: Refinable = refinable(0.1, bounds=[0, 1])
     q: Refinable = refinable(1.0)
@@ -170,7 +170,7 @@ class WideFCJ(FCJPseudoVoigt):
 
 
 def test_your_own_correction_is_refined_saved_and_loaded(tmp_path):
-    roughness = SurfaceRoughness()
+    roughness = MyRoughness()
     model = make_model(corrections=[Polarisation(), roughness])
     model.refine_only(roughness.p)
     assert set(model.get_refinement_parameters()) == {"corrections[1].p"}
@@ -180,7 +180,7 @@ def test_your_own_correction_is_refined_saved_and_loaded(tmp_path):
     model.save(saved)
     loaded = ReitveldRefinement.load(saved)
 
-    assert isinstance(loaded.corrections[1], SurfaceRoughness)
+    assert isinstance(loaded.corrections[1], MyRoughness)
     assert loaded.corrections[1].p.value == 0.3
     assert loaded.corrections[1].p.refine is True
     assert np.array_equal(loaded.calculate_profile(), model.calculate_profile())
