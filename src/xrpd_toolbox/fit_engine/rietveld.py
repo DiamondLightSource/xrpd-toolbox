@@ -278,12 +278,18 @@ class ReitveldRefinement(Model[ScatteringData]):
             phase.fwhm = widths[0] if isinstance(widths, tuple) else widths
 
     def _calculate(self) -> Profile:
-        """Build the profile, apply every correction to it, then calculate
-        the peaks"""
+        """Build the profile, apply the corrections to every phase, then each
+        phase's own, then calculate the peaks"""
         profile = self._build_profile()
 
         for correction in self.corrections:
             correction.apply(profile)
+
+        for phase, phase_profile in zip(self.phases, profile.phases, strict=True):
+            # the same profile holding only this phase
+            phase_only = profile.model_copy(update={"phases": [phase_profile]})
+            for correction in phase.corrections:
+                correction.apply(phase_only)
 
         self._calculate_peaks(profile)
 
@@ -466,7 +472,7 @@ if __name__ == "__main__":
         # Lorentzian widths fixed the crystallites should refine to very large
         # and the strain to ~0 (the instrument is all the width)
         microstructure = Microstructure(size=10_000, strain=1e-5)
-        model.corrections.append(microstructure)
+        model.phases[0].corrections.append(microstructure)
         model.fix_parameters(irf.x, irf.y)
         step(microstructure.size, microstructure.strain)
         model.fix_parameters(microstructure)
@@ -501,7 +507,7 @@ if __name__ == "__main__":
         irf = TCHZ()
         model = ReitveldRefinement(
             data=data,
-            background=ChebyshevBackground.estimate(data.x, data.y, degree=8),
+            background=ChebyshevBackground.estimate(data.x, data.y, degree=21),
             phases=Phases.from_cif(REPO / "cifs" / "GdOHCO3.cif"),
             irf=irf,
             corrections=[
@@ -546,6 +552,9 @@ if __name__ == "__main__":
 
         print(model.get_refinement_parameters())
         return model
+
+    # model = refine_silicon()
+    # model.plot()
 
     model = refine_GdOHCO3()
     model.plot()

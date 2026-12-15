@@ -2,10 +2,12 @@
 than the crystal structure, eg. polarisation, absorption and sample
 displacement.
 
-Each is a ProfileCorrection, held in ReitveldRefinement.corrections.
-calculate_profile builds a Profile of every phase's reflections, then calls
-each correction's apply(profile) in turn, and then calculates the peaks from
-the corrected reflections.
+Each is a ProfileCorrection, held in ReitveldRefinement.corrections (for
+every phase) or a Phase's corrections (for that phase only, eg. its
+crystallite size). calculate_profile builds a Profile of every phase's
+reflections, then calls each correction's apply(profile) in turn (a phase's
+own see a Profile of only that phase), and then calculates the peaks from the
+corrected reflections.
 
 To add a new kind of correction, subclass ProfileCorrection and override
 correct_intensities / correct_positions (for per-reflection corrections) or

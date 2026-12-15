@@ -118,6 +118,32 @@ def test_a_correction_can_change_anything_in_the_profile():
 
 
 @pytest.mark.parametrize("extension", [".json", ".yaml"])
+def test_a_phase_correction_applies_to_that_phase_only(tmp_path, extension):
+    model = make_model(corrections=[])
+    model.calculate_profile()
+    assert model.profile is not None
+    before = model.profile.phases
+
+    model.phases[1].corrections.append(SampleDisplacement(perpendicular=0.02))
+    model.calculate_profile()
+    assert model.profile is not None
+    after = model.profile.phases
+
+    np.testing.assert_allclose(after[0].positions, before[0].positions)
+    np.testing.assert_allclose(
+        after[1].positions,
+        before[1].positions + 0.02 * np.cos(np.radians(before[1].bragg_two_theta)),
+    )
+    # refined and saved like any other parameter
+    assert "phases[1].corrections[0].parallel" in model.free_parameters()
+    saved = tmp_path / f"model{extension}"
+    model.save(saved)
+    reloaded = ReitveldRefinement.load(saved)
+    assert isinstance(reloaded.phases[1].corrections[0], SampleDisplacement)
+    np.testing.assert_allclose(reloaded.calculate_profile(), model.profile.intensity)
+
+
+@pytest.mark.parametrize("extension", [".json", ".yaml"])
 def test_the_profile_is_saved_and_loaded_with_the_refinement(tmp_path, extension):
     model = make_model()
     y_calc = model.calculate_profile()

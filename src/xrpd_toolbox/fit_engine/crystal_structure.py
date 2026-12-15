@@ -10,7 +10,13 @@ from typing import Annotated, Any, Literal, NamedTuple, TypeAlias, TypeVar
 
 import matplotlib.pyplot as plt
 import numpy as np
-from pydantic import AfterValidator, GetCoreSchemaHandler, PrivateAttr, model_validator
+from pydantic import (
+    AfterValidator,
+    Field,
+    GetCoreSchemaHandler,
+    PrivateAttr,
+    model_validator,
+)
 from pydantic_core import core_schema
 
 # from numba import njit
@@ -48,6 +54,7 @@ from xrpd_toolbox.fit_engine.peaks import (
     PeakProfile,
     peak_factory,
 )
+from xrpd_toolbox.fit_engine.profile_corrections import ProfileCorrectionType
 from xrpd_toolbox.fit_engine.reflections import (
     allowed_hkl_box,
     filter_hkl_by_q,
@@ -788,10 +795,14 @@ def _scale_parameter(value: float = 1.0, refine: bool = True) -> Parameter:
 class Phase(RefinementBaseModel):
     """One crystalline phase in the sample: its structure and its Rietveld
     scale factor, which sets how strongly it diffracts. The amount of each
-    phase follows from the scales of all of them: see Phases.weight_fractions."""
+    phase follows from the scales of all of them: see Phases.weight_fractions.
+
+    corrections apply to this phase only (eg. its crystallite size), after
+    the refinement's corrections, which apply to every phase."""
 
     structure: Structure
     scale: Refinable = refinable(1.0, bounds=[0, np.inf])
+    corrections: list[ProfileCorrectionType] = Field(default_factory=list)
 
     @classmethod
     def from_cif(
