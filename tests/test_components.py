@@ -122,10 +122,10 @@ class MyRoughness(ProfileCorrection):
     p: Parameter = Parameter(0.1, bounds=[0, 1])
     q: Parameter = Parameter(1.0)
 
-    def correct_intensities(self, two_theta, intensities):
-        s = np.sin(np.radians(two_theta / 2))
+    def correct_intensities(self, bragg_two_theta, peak_intensities):
+        s = np.sin(np.radians(bragg_two_theta / 2))
         p, q = float(self.p), float(self.q)
-        return intensities * (1 - p * (np.exp(-q / s) - np.exp(-q)))
+        return peak_intensities * (1 - p * (np.exp(-q / s) - np.exp(-q)))
 
 
 class WideFCJ(FCJPseudoVoigt):

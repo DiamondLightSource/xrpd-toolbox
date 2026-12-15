@@ -150,8 +150,8 @@ def test_corrections_are_all_applied_to_the_pattern():
 
 def test_a_new_kind_of_correction_only_needs_its_hooks():
     class Halve(ProfileCorrection):
-        def correct_intensities(self, two_theta, intensities):
-            return intensities / 2
+        def correct_intensities(self, bragg_two_theta, peak_intensities):
+            return peak_intensities / 2
 
     model = make_model(corrections=[])
     before = model.calculate_profile().copy()

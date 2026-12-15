@@ -18,8 +18,8 @@ built-in corrections (see Component), eg.
     class IntensityTilt(ProfileCorrection):
         slope: Parameter = Parameter(value=0)
 
-        def correct_intensities(self, two_theta, intensities):
-            return intensities * (1 + float(self.slope) * two_theta)
+        def correct_intensities(self, bragg_two_theta, peak_intensities):
+            return peak_intensities * (1 + float(self.slope) * bragg_two_theta)
 """
 
 from typing import Annotated, ClassVar, Literal
@@ -41,9 +41,9 @@ class ProfileCorrection(Component):
     own (see the module docstring).
 
     apply(profile) calls correct_intensities and correct_positions for every
-    phase; each leaves the reflections unchanged unless overridden. two_theta
-    is the Bragg angle of each reflection, in degrees (so corrections don't
-    depend on each other's shifts)."""
+    phase; each leaves the reflections unchanged unless overridden.
+    bragg_two_theta is the Bragg angle of each reflection, in degrees (so
+    corrections don't depend on each other's shifts)."""
 
     type_field: ClassVar[str] = "correction_type"
 
@@ -58,14 +58,14 @@ class ProfileCorrection(Component):
             )
 
     def correct_intensities(
-        self, two_theta: np.ndarray, intensities: np.ndarray
+        self, bragg_two_theta: np.ndarray, peak_intensities: np.ndarray
     ) -> np.ndarray:
         """The corrected integrated intensities of the reflections"""
-        return intensities
+        return peak_intensities
 
-    def correct_positions(self, two_theta: np.ndarray) -> np.ndarray:
+    def correct_positions(self, bragg_two_theta: np.ndarray) -> np.ndarray:
         """The shift (degrees) of each reflection from its Bragg angle"""
-        return np.zeros_like(two_theta, dtype=float)
+        return np.zeros_like(bragg_two_theta, dtype=float)
 
 
 class Polarisation(ProfileCorrection):
@@ -83,10 +83,10 @@ class Polarisation(ProfileCorrection):
     fraction: Parameter = Parameter(value=0.95, refine=False, bounds=[0, 1])
 
     def correct_intensities(
-        self, two_theta: np.ndarray, intensities: np.ndarray
+        self, bragg_two_theta: np.ndarray, peak_intensities: np.ndarray
     ) -> np.ndarray:
-        theta = np.radians(two_theta / 2)
-        return intensities * polarisation_factor(theta, float(self.fraction))
+        theta = np.radians(bragg_two_theta / 2)
+        return peak_intensities * polarisation_factor(theta, float(self.fraction))
 
 
 class CapillaryAbsorption(ProfileCorrection):
@@ -100,10 +100,10 @@ class CapillaryAbsorption(ProfileCorrection):
     mu_r: Parameter = Parameter(value=0, refine=False, bounds=[0, 1.5])
 
     def correct_intensities(
-        self, two_theta: np.ndarray, intensities: np.ndarray
+        self, bragg_two_theta: np.ndarray, peak_intensities: np.ndarray
     ) -> np.ndarray:
-        theta = np.radians(two_theta / 2)
-        return intensities * capillary_absorption(theta, float(self.mu_r))
+        theta = np.radians(bragg_two_theta / 2)
+        return peak_intensities * capillary_absorption(theta, float(self.mu_r))
 
 
 class SurfaceRoughness(ProfileCorrection):
@@ -118,10 +118,10 @@ class SurfaceRoughness(ProfileCorrection):
     q: Parameter = Parameter(value=0, bounds=[0, np.inf])
 
     def correct_intensities(
-        self, two_theta: np.ndarray, intensities: np.ndarray
+        self, bragg_two_theta: np.ndarray, peak_intensities: np.ndarray
     ) -> np.ndarray:
-        theta = np.radians(two_theta / 2)
-        return intensities * surface_roughness(theta, float(self.p), float(self.q))
+        theta = np.radians(bragg_two_theta / 2)
+        return peak_intensities * surface_roughness(theta, float(self.p), float(self.q))
 
 
 class SampleDisplacement(ProfileCorrection):
@@ -140,8 +140,8 @@ class SampleDisplacement(ProfileCorrection):
     perpendicular: Parameter = Parameter(value=0)
     parallel: Parameter = Parameter(value=0)
 
-    def correct_positions(self, two_theta: np.ndarray) -> np.ndarray:
-        two_theta_radians = np.radians(two_theta)
+    def correct_positions(self, bragg_two_theta: np.ndarray) -> np.ndarray:
+        two_theta_radians = np.radians(bragg_two_theta)
         return float(self.perpendicular) * np.cos(two_theta_radians) + float(
             self.parallel
         ) * np.sin(two_theta_radians)
@@ -161,8 +161,8 @@ class SystematicShifts(ProfileCorrection):
     sycos: Parameter = Parameter(value=0)
     sysin: Parameter = Parameter(value=0)
 
-    def correct_positions(self, two_theta: np.ndarray) -> np.ndarray:
-        theta = np.radians(two_theta / 2)
+    def correct_positions(self, bragg_two_theta: np.ndarray) -> np.ndarray:
+        theta = np.radians(bragg_two_theta / 2)
         return float(self.sycos) * np.cos(theta) + float(self.sysin) * np.sin(2 * theta)
 
 
