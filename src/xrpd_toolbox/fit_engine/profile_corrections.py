@@ -200,5 +200,76 @@ class Microstructure(ProfileCorrection):
             )
 
 
+class PreferredOrientation(ProfileCorrection):
+    """Texture: crystallites that lie with one direction (axis, the normal to
+    the planes hkl) along the scattering vector more often than at random,
+    eg. plates in a flat plate sample, needles in a capillary. Each peak's
+    intensity is multiplied by the mean of factor(cos alpha) over its
+    equivalent reflections, alpha being the angle between a reflection's
+    scattering vector and the axis.
+
+    Subclasses implement factor. Best given to the textured Phase's
+    corrections: the axis is in that phase's reciprocal lattice."""
+
+    axis: tuple[int, int, int] = (0, 0, 1)
+
+    def factor(self, cos_alpha: np.ndarray) -> np.ndarray:
+        raise NotImplementedError
+
+    def apply(self, profile: Profile) -> None:
+        for phase in profile.phases:
+            matrix = phase.reciprocal_lattice_matrix
+            axis = np.asarray(self.axis, dtype=float) @ matrix
+            hkl = np.concatenate(phase.hkl)
+            q = hkl @ matrix
+            cos_alpha = np.abs(q @ axis) / (
+                np.linalg.norm(q, axis=1) * np.linalg.norm(axis)
+            )
+            counts = np.array([len(h) for h in phase.hkl])
+            starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
+            mean = np.add.reduceat(self.factor(np.minimum(cos_alpha, 1)), starts)
+            phase.peak_intensities = phase.peak_intensities * mean / counts
+
+
+class MarchDollase(PreferredOrientation):
+    """March-Dollase preferred orientation (Dollase, J. Appl. Cryst. 19, 267
+    (1986)):
+
+        factor = (r^2 cos^2 alpha + sin^2 alpha / r)^(-3/2)
+
+    r = 1 is no texture; r < 1 plates (axis their normal) lying flat in a
+    flat plate, r > 1 needles along it. Normalised, so it doesn't change the
+    phase's total intensity (or its weight fraction). For a cubic phase r = 1
+    is stationary (to first order, the texture averages out over each peak's
+    equivalent reflections): start r a little off 1 to refine it."""
+
+    correction_type: Literal["march_dollase"] = "march_dollase"
+
+    r: Parameter = Parameter(value=1, bounds=[0.05, 20])
+
+    def factor(self, cos_alpha: np.ndarray) -> np.ndarray:
+        r = float(self.r)
+        return (r**2 * cos_alpha**2 + (1 - cos_alpha**2) / r) ** -1.5
+
+
+class RietveldToraya(PreferredOrientation):
+    """Modified Rietveld-Toraya preferred orientation (FullProf's model 1):
+
+        factor = g2 + (1 - g2) exp(-g1 alpha^2)    (alpha in radians)
+
+    g1 = 0 is no texture; g1 > 0 enhances the reflections along the axis
+    (eg. the normal to plates), g1 < 0 those perpendicular to it. g2 is the
+    untextured fraction. Not normalised: correlated with the phase scale."""
+
+    correction_type: Literal["rietveld_toraya"] = "rietveld_toraya"
+
+    g1: Parameter = Parameter(value=0)
+    g2: Parameter = Parameter(value=0, bounds=[0, 1])
+
+    def factor(self, cos_alpha: np.ndarray) -> np.ndarray:
+        g1, g2 = float(self.g1), float(self.g2)
+        return g2 + (1 - g2) * np.exp(-g1 * np.arccos(cos_alpha) ** 2)
+
+
 # any ProfileCorrection, your own included (see Component)
 ProfileCorrectionType = Annotated[ProfileCorrection, ComponentOf(ProfileCorrection)]

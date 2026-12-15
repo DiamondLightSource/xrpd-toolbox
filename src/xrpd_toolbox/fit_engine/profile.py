@@ -34,7 +34,9 @@ class PhaseProfile(XRPDBaseModel):
                             sample broadening (FWHM, degrees 2theta) added to
                             the IRF's widths, eg. by Microstructure (None: none)
     pattern_intensity is the phase's calculated intensity at each x (zero
-    until the peaks are calculated).
+    until the peaks are calculated). reciprocal_lattice_matrix has the
+    reciprocal lattice vectors a*, b*, c* as rows (q = hkl @ it, see
+    q_vectors_from_hkl).
     """
 
     name: str | None = None
@@ -48,6 +50,7 @@ class PhaseProfile(XRPDBaseModel):
     gaussian_broadening: SerialisableNDArray | None = Field(default=None, repr=False)
     lorentzian_broadening: SerialisableNDArray | None = Field(default=None, repr=False)
     pattern_intensity: SerialisableNDArray = Field(repr=False)
+    reciprocal_lattice_matrix: SerialisableNDArray = Field(repr=False)
 
     @model_validator(mode="after")
     def check_lengths(self):

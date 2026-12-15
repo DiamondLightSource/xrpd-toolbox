@@ -39,6 +39,7 @@ from xrpd_toolbox.fit_engine.peak_shape_functions import (
 )
 from xrpd_toolbox.fit_engine.profile import PhaseProfile, Profile
 from xrpd_toolbox.fit_engine.profile_corrections import (
+    MarchDollase,
     Microstructure,
     Polarisation,
     ProfileCorrection,
@@ -227,6 +228,7 @@ class ReitveldRefinement(Model[ScatteringData]):
                     peak_positions=reflections.two_theta + zero_offset,
                     peak_intensities=float(phase.scale) * reflections.intensities,
                     pattern_intensity=np.zeros_like(x),
+                    reciprocal_lattice_matrix=phase.structure.reciprocal_lattice_matrix(),
                 )
             )
 
@@ -459,6 +461,16 @@ if __name__ == "__main__":
             displacement.parallel,
         )
 
+        # a check: a capillary of a cubic powder has no texture, so the
+        # March-Dollase r should refine back to ~1 (for a cubic phase any axis
+        # will do). Started off 1, where for a cubic phase it can't move (see
+        # MarchDollase). Given to the phase: texture belongs to one phase
+        texture = MarchDollase(axis=(0, 0, 1))
+        texture.r.set_value(0.9)
+        phase.corrections.append(texture)
+        step(texture.r)
+        model.fix_parameters(texture)
+
         # a check: a standard has no sample broadening, so with the IRF's
         # Lorentzian widths fixed the crystallites should refine to very large
         # and the strain to ~0 (the instrument is all the width)
@@ -537,6 +549,12 @@ if __name__ == "__main__":
         step(shifts.sycos, shifts.sysin)
         # Berar-Baldinozzi asymmetry, mostly from axial divergence
         step(irf.p1, irf.p2)
+        # weak preferred orientation in the flat plate, along b* (of [100],
+        # [010] and [001], [010] fits best): r > 1 is fewer crystallites than
+        # at random with b along the scattering vector
+        texture = MarchDollase(axis=(0, 1, 0))
+        phase.corrections.append(texture)
+        step(texture.r)
         # Gd scatters most of the X-rays (Z = 64): its position first
         gadolinium.refine_xyz()
         step()

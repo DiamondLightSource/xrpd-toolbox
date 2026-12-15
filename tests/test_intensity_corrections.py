@@ -14,8 +14,10 @@ from xrpd_toolbox.fit_engine.intensity_corrections import (
 )
 from xrpd_toolbox.fit_engine.profile_corrections import (
     CapillaryAbsorption,
+    MarchDollase,
     Polarisation,
     ProfileCorrection,
+    RietveldToraya,
     SampleDisplacement,
     SurfaceRoughness,
 )
@@ -263,3 +265,69 @@ def test_corrections_save_and_load_as_their_own_classes(tmp_path, extension):
 def test_get_correction_raises_if_there_is_none():
     with pytest.raises(KeyError):
         make_model().get_correction(SampleDisplacement)
+
+
+# preferred orientation
+
+
+def peak_intensities(model: ReitveldRefinement) -> np.ndarray:
+    model.calculate_profile()
+    assert model.profile is not None
+    return model.profile.phases[0].peak_intensities
+
+
+@pytest.mark.parametrize("texture", [MarchDollase(), RietveldToraya()])
+def test_preferred_orientation_starts_untextured(texture):
+    untextured = peak_intensities(make_model())
+    model = make_model()
+    model.phases[0].corrections.append(texture)
+    np.testing.assert_allclose(peak_intensities(model), untextured)
+
+
+def test_march_dollase_is_normalised():
+    """its mean over every direction is 1, whatever r"""
+    cos_alpha = np.linspace(0, 1, 200001)  # uniform over the sphere
+    for r in [0.5, 1.0, 2.0]:
+        texture = MarchDollase(r=Parameter(r))
+        assert np.mean(texture.factor(cos_alpha)) == pytest.approx(1, rel=1e-4)
+
+
+def test_preferred_orientation_averages_over_equivalent_reflections():
+    """Si with texture along [001]: every 111 equivalent is at
+    cos(alpha) = 1/sqrt(3), while the 400 peak mixes 2 along the axis
+    (cos = 1) with 4 perpendicular to it (cos = 0)"""
+    untextured = peak_intensities(make_model())
+    model = make_model()
+    texture = MarchDollase(r=Parameter(0.7), axis=(0, 0, 1))
+    model.phases[0].corrections.append(texture)
+    textured = peak_intensities(model)
+    assert model.profile is not None
+    hkl = model.profile.phases[0].hkl
+    ratio = textured / untextured
+
+    i111 = next(i for i, h in enumerate(hkl) if sorted(np.abs(h[0])) == [1, 1, 1])
+    assert ratio[i111] == pytest.approx(texture.factor(np.array([3**-0.5]))[0])
+    i400 = next(i for i, h in enumerate(hkl) if sorted(np.abs(h[0])) == [0, 0, 4])
+    expected = (
+        2 * texture.factor(np.array([1.0])) + 4 * texture.factor(np.array([0.0]))
+    ) / 6
+    assert ratio[i400] == pytest.approx(expected[0])
+
+
+def test_rietveld_toraya():
+    texture = RietveldToraya(g1=Parameter(1.0), g2=Parameter(0.2))
+    cos_alpha = np.array([1.0, 0.0])
+    np.testing.assert_allclose(
+        texture.factor(cos_alpha), [1.0, 0.2 + 0.8 * np.exp(-((np.pi / 2) ** 2))]
+    )
+
+
+@pytest.mark.parametrize("extension", [".json", ".toml", ".yaml"])
+def test_preferred_orientation_is_saved_and_loaded(tmp_path, extension):
+    model = make_model()
+    model.phases[0].corrections.append(MarchDollase(r=Parameter(0.8), axis=(1, 1, 0)))
+    saved = tmp_path / f"model{extension}"
+    model.save(saved)
+    texture = ReitveldRefinement.load(saved).phases[0].corrections[0]
+    assert isinstance(texture, MarchDollase)
+    assert texture.axis == (1, 1, 0) and float(texture.r) == 0.8
