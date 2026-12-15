@@ -139,9 +139,16 @@ def test_mixed_occupancy_site_keeps_both_elements():
     """Two elements sharing a site must both be in the expanded cell"""
     structure = Phase.from_cif(SI).structure
     silicon = structure.atoms[0]
-    silicon.occupancy = 0.5
+    silicon.occupancy.set_value(0.5)
     x, y, z = silicon.xyz
-    germanium = Atom(label="Ge1", element="Ge", x=x, y=y, z=z, occupancy=0.5)
+    germanium = Atom(
+        label="Ge1",
+        element="Ge",
+        x=Parameter(x, refine=False),
+        y=Parameter(y, refine=False),
+        z=Parameter(z, refine=False),
+        occupancy=Parameter(0.5, refine=False),
+    )
     structure.atoms.append(germanium)
 
     assert structure.cell_mass == pytest.approx(8 * 0.5 * (28.0855 + 72.630), rel=1e-3)
@@ -149,15 +156,15 @@ def test_mixed_occupancy_site_keeps_both_elements():
 
 def test_weight_fractions_of_the_same_phase_follow_the_scale():
     phases = Phases.from_cif(SI, SI)
-    phases[0].scale = 1.0
-    phases[1].scale = 3.0
+    phases[0].scale.set_value(1.0)
+    phases[1].scale.set_value(3.0)
     np.testing.assert_allclose(phases.weight_fractions, [0.25, 0.75])
 
 
 def test_weight_fractions_use_zmv():
     phases = Phases.from_cif(SI, CEO2)
-    phases[0].scale = 2.0
-    phases[1].scale = 1.0
+    phases[0].scale.set_value(2.0)
+    phases[1].scale.set_value(1.0)
 
     si_zmv = phases[0].zmv
     ceo2_zmv = phases[1].zmv

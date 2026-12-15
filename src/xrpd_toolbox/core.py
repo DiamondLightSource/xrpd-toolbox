@@ -6,21 +6,18 @@ import json
 import math
 import operator
 import tomllib
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import CodeType
 from typing import (
-    TYPE_CHECKING,
     Annotated,
     Any,
     ClassVar,
-    Generic,
     Literal,
     Self,
     TypeAlias,
-    TypeVar,
     overload,
 )
 
@@ -37,7 +34,6 @@ from pydantic import (
     PlainSerializer,
     model_validator,
 )
-from pydantic.fields import FieldInfo
 from pydantic_core import core_schema
 
 SUPPORTED_FILE_TYPES = [".json", ".toml", ".yaml"]
@@ -180,8 +176,8 @@ def _as_float(other: Any) -> Any:
 
 # Linked expressions: arithmetic on Parameters (irf.w + irf.u * 3.14) gives an
 # Expression - a float (its value now) that remembers how it was calculated.
-# Assigning one to a Refinable field constrains that field to it (see
-# Parameter.expr), so it follows the Parameters it uses during a refinement.
+# Giving one to Parameter.set_value constrains the Parameter to it, so it
+# follows the Parameters it uses during a refinement.
 
 _BINARY: dict[str, Callable[[Any, Any], Any]] = {
     "+": operator.add,
@@ -293,14 +289,14 @@ class _Arithmetic:
 class Expression(_Arithmetic, float):  # type: ignore[misc]
     """The result of arithmetic on Parameters, eg. irf.w + irf.u * 3.14: a
     float (the value when it was calculated) that remembers how it was
-    calculated. Assigned to a Refinable field it links the field to it:
+    calculated. Given to set_value it links the Parameter to it:
 
-        irf.y = irf.w + irf.u * 3.14  # irf.y follows irf.w and irf.u
+        irf.y.set_value(irf.w + irf.u * 3.14)  # irf.y follows irf.w and irf.u
 
     (irf.y.expr is the Expression, and irf.y is no longer refined itself; it
     is saved as the constraint "irf.w + (irf.u * 3.14)", by the paths of the
-    Parameters in the model being saved). To set a value once instead,
-    assign a number: irf.y = float(irf.w + irf.u * 3.14).
+    Parameters in the model being saved). To set a value once instead, give
+    a number: irf.y.set_value(float(irf.w + irf.u * 3.14)).
 
     Arithmetic with an array is a calculation, not a link: it gives an array."""
 
@@ -599,9 +595,9 @@ class Parameter(_Arithmetic):
     """A single value that can be refined.
 
     value:         the current value; refinements start from (and update) this
-    initial_value: the starting value, as given (or estimated) when the
-                   Parameter was made - refinement never changes it,
-                   see RefinementBaseModel.reset_parameters
+    initial_value: the starting value, as given when the Parameter was made
+                   or by set_value - refinement never changes it, see
+                   RefinementBaseModel.reset_parameters
     refine:        whether the refinement varies it
     bounds:        [lower, upper] limits on the value during a refinement
     expr:          a constraint, eg. "phases[0].structure.lattice.a * 2". If set,
@@ -609,14 +605,18 @@ class Parameter(_Arithmetic):
                    their path from the model being refined) after every update,
                    and the Parameter is never refined itself. Or an Expression
                    (arithmetic on Parameters), which names the Parameters
-                   themselves: irf.y = irf.w + irf.u * 3.14 sets it
+                   themselves, eg. irf.y.set_value(irf.w + irf.u * 3.14)
     esd:           the estimated standard deviation from the last refinement
                    that refined it (None if it hasn't been refined)
+
+    A field of a model that is a Parameter only ever holds a Parameter: change
+    it with set_value (a number, or a constraint), which keeps the same
+    Parameter (and its bounds), or replace it with another Parameter.
 
     A Parameter is a handle onto a row of a ParameterTable (see there), so
     an element of a ParameterArray (array[i]) is a Parameter too.
     Arithmetic on a Parameter gives an Expression: a float that remembers the
-    Parameters it was calculated from, so that assigning it links (see
+    Parameters it was calculated from, so that set_value links to it (see
     Expression). With an array it gives an array."""
 
     __slots__ = ("storage", "offset")
@@ -712,23 +712,40 @@ class Parameter(_Arithmetic):
 
     @property
     def expr(self) -> str | Expression | None:
+        """The constraint, if any: see set_value"""
         return self.storage.table.expr[self.row]
 
-    @expr.setter
-    def expr(self, expr: str | Expression | None) -> None:
-        if isinstance(expr, Expression):
-            key = _row_key(self)
-            if any(_row_key(p) == key for p in expr.parameters()):
-                raise ValueError(
-                    f"A Parameter can't be linked to itself: {expr!r}. "
-                    "To change its value once, assign a number (or set .value)"
-                )
-            self.value = float(expr)
-        self.storage.table.expr[self.row] = expr
+    def set_value(self, value: float | str | Expression) -> None:
+        """Set what the Parameter is:
 
-    def link(self, expression: Expression) -> None:
-        """Constrain to the expression (see Expression)"""
-        self.expr = expression
+            p.set_value(0.5)              # a number: its start and current value
+            p.set_value("irf.u * 2")      # a constraint, by path in the model
+            p.set_value(irf.w + irf.u)    # a link (an Expression)
+
+        A constrained Parameter can only be given another constraint: unlink()
+        it first to give it a number."""
+        table, row = self.storage.table, self.row
+        if isinstance(value, Expression):
+            key = _row_key(self)
+            if any(_row_key(p) == key for p in value.parameters()):
+                raise ValueError(f"A Parameter can't be linked to itself: {value!r}")
+            table.value[row] = float(value)
+        if isinstance(value, str | Expression):
+            table.expr[row] = value
+            table.initial_value[row] = np.nan
+            return
+        if self.is_constrained:
+            raise ValueError(
+                f"{self!r} is constrained: unlink() it before giving it a number"
+            )
+        table.value[row] = table.initial_value[row] = float(value)
+        table.esd[row] = np.nan
+
+    def unlink(self) -> None:
+        """Remove the constraint, keeping the current value as a number"""
+        table, row = self.storage.table, self.row
+        table.expr[row] = None
+        table.initial_value[row] = table.value[row]
 
     @property
     def esd(self) -> float | None:
@@ -791,13 +808,8 @@ class Parameter(_Arithmetic):
     @classmethod
     def _validate_strict(cls, data: Any) -> Self:
         # a Parameter (converted to this class if need be) or a saved one
-        # (dict), or an Expression. Not a number: a Refinable field converts
-        # numbers first
-        if isinstance(data, Parameter) or isinstance(data, dict):
-            return cls.from_dict(data)
-        if isinstance(data, Expression):  # linked (see Expression)
-            return cls(data)
-        raise ValueError(f"Expected a {cls.__name__}, got {type(data).__name__}")
+        # (dict). Not a number: give a Parameter, or use set_value
+        return cls.from_dict(data)
 
     def __copy__(self) -> Self:
         # an independent Parameter, not another handle onto the same row
@@ -1013,6 +1025,18 @@ class ParameterArray:
         block = self.storage
         return block.table.expr[block.start : block.start + block.length]
 
+    def set_value(self, values: Collection[float] | np.ndarray | float) -> None:
+        """Set every value (start and current) to numbers, see
+        Parameter.set_value. Not if any is constrained: give the field a new
+        ParameterArray instead"""
+        if any(e is not None for e in self.expr):
+            raise ValueError(
+                f"{self!r} has constrained values: give a new ParameterArray"
+            )
+        values = np.broadcast_to(np.asarray(values, dtype=float), len(self))
+        self.value[:] = self.initial_value[:] = values
+        self.esd[:] = np.nan
+
     # saving/loading: a dict of the constructor arguments (pydantic reaches
     # them through __get_pydantic_core_schema__)
     def to_dict(self, mode: str = "python") -> dict[str, list]:
@@ -1129,133 +1153,6 @@ def is_number(value: Any) -> bool:
     return isinstance(value, int | float | np.integer | np.floating) and not (
         isinstance(value, bool | np.bool_)
     )
-
-
-@dataclass(frozen=True)
-class RefinableField:
-    """Marks a field that always holds a Parameter (see Refinable).
-
-    A number given for the field (in the constructor, or by assignment)
-    becomes a new Parameter of parameter_class, fixed unless refine, with
-    bounds (else parameter_class's default bounds). To keep the Parameter,
-    set its value instead: irf.u.value = 0.5
-
-    A field whose default is refinable(...) has its own RefinableField, with
-    the default's bounds and class, which takes precedence over the type's"""
-
-    parameter_class: type[Parameter] = Parameter
-    refine: bool = False
-    bounds: tuple[float, float] | None = None
-
-    def to_parameter(self, value: Any) -> Any:
-        if not is_number(value):
-            return value
-        return self.parameter_class(value=value, refine=self.refine, bounds=self.bounds)
-
-    def __get_pydantic_core_schema__(
-        self, source: Any, handler: GetCoreSchemaHandler
-    ) -> core_schema.CoreSchema:
-        schema = handler(source)
-        # the field's default already gave it a RefinableField (see refinable)
-        function = schema.get("function")
-        if isinstance(function, dict) and isinstance(
-            getattr(function.get("function"), "__self__", None), RefinableField
-        ):
-            return schema
-        return core_schema.no_info_before_validator_function(self.to_parameter, schema)
-
-
-@dataclass(frozen=True)
-class RefinableArrayField:
-    """Marks a field that always holds a ParameterArray (see RefinableArray):
-    an array (or list) of numbers given for it becomes a ParameterArray, fixed
-    unless refine"""
-
-    refine: bool = False
-
-    def to_parameter_array(self, value: Any) -> Any:
-        if isinstance(value, np.ndarray) or (
-            isinstance(value, list | tuple) and all(is_number(v) for v in value)
-        ):
-            return ParameterArray.from_array(
-                np.asarray(value, dtype=float), refine=self.refine
-            )
-        return value
-
-    def __get_pydantic_core_schema__(
-        self, source: Any, handler: GetCoreSchemaHandler
-    ) -> core_schema.CoreSchema:
-        return core_schema.no_info_before_validator_function(
-            self.to_parameter_array, handler(source)
-        )
-
-
-ParameterT = TypeVar("ParameterT", bound=Parameter)
-Read = TypeVar("Read")
-Assigned = TypeVar("Assigned")
-# what a Refinable field is given: a number or a Parameter
-ParameterOrNumber: TypeAlias = "float | Parameter"
-
-
-class RefinableAttribute(Generic[Read, Assigned]):
-    """How type checkers see a Refinable (or RefinableArray) field: given as
-    an Assigned (in the constructor, or by assignment), always read as a
-    Read. Not used at run time, where the field is an Annotated Parameter
-    (see Refinable); its default is given with refinable(...)."""
-
-    @overload
-    def __get__(self, obj: None, owner: Any) -> Self: ...
-    @overload
-    def __get__(self, obj: object, owner: Any) -> Read: ...
-    def __get__(self, obj: Any, owner: Any) -> Any:
-        raise NotImplementedError  # pragma: no cover - for type checkers only
-
-    def __set__(self, obj: Any, value: Assigned) -> None:
-        raise NotImplementedError  # pragma: no cover - for type checkers only
-
-
-def refinable(
-    value: float = np.nan,
-    initial_value: float | None = None,
-    refine: bool = True,
-    bounds: Collection[float] | None = None,
-    expr: str | None = None,
-    esd: float | None = None,
-    parameter_class: type[ParameterT] = Parameter,
-) -> RefinableAttribute[ParameterT, ParameterOrNumber]:
-    """The default of a Refinable field, eg.
-
-        u: Refinable = refinable(0.002, bounds=[0, np.inf])
-
-    a Parameter (of parameter_class), typed so that type checkers accept it
-    as the field's default (see RefinableAttribute). A number given for the
-    field becomes a fixed Parameter of the same class and bounds."""
-    parameter = parameter_class(
-        value=value,
-        initial_value=initial_value,
-        refine=refine,
-        bounds=bounds,
-        expr=expr,
-        esd=esd,
-    )
-    field = FieldInfo(default=parameter)
-    lower, upper = parameter.bounds
-    field.metadata.append(RefinableField(parameter_class, bounds=(lower, upper)))
-    return field  # type: ignore[return-value]  # a FieldInfo at run time
-
-
-if TYPE_CHECKING:
-    Refinable = RefinableAttribute[Parameter, ParameterOrNumber]
-    RefinableArray = RefinableAttribute[
-        ParameterArray, ParameterArray | np.ndarray | Sequence[float]
-    ]
-else:
-    # A refinable value: always a Parameter (so model.irf.u.refine = False
-    # can't fail), given as a Parameter or a number (which becomes a fixed
-    # Parameter, see RefinableField)
-    Refinable = Annotated[Parameter, RefinableField()]
-    # Refinable values: always a ParameterArray, given as one or as numbers
-    RefinableArray = Annotated[ParameterArray, RefinableArrayField()]
 
 
 class XRPDBaseModel(BaseModel):
@@ -1445,7 +1342,7 @@ class XYEData(XRPDBaseModel):
 class ScatteringData(XYEData):
     x_unit: XUnit = "tth"  # type: ignore[override]
     data_type: DataType = "xray"
-    wavelength: Refinable  # for x-ray or CW neutron data
+    wavelength: Parameter  # for x-ray or CW neutron data
 
     @model_validator(mode="after")
     def validate_data_units(self):

@@ -7,17 +7,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import Parameter, ScatteringData
+from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
 from xrpd_toolbox.fit_engine.atom import Atom, Atoms
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
 from xrpd_toolbox.fit_engine.crystal_structure import Phases, Structure
-from xrpd_toolbox.fit_engine.lattice import CubicLattice
+from xrpd_toolbox.fit_engine.lattice import CubicLattice, LatticeParameter
 from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
 from xrpd_toolbox.fit_engine.profile_corrections import (
     Microstructure,
     SystematicShifts,
 )
 from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
+from xrpd_toolbox.utils.cif_reader import read_b_iso
 
 CIF_DIR = Path(__file__).parent.parent / "cifs"
 
@@ -26,9 +27,18 @@ def cubic(xyz, u_aniso=None, spacegroup="Pm-3m") -> Structure:
     """Si atoms at xyz, each with u_aniso"""
     return Structure(
         spacegroup=spacegroup,
-        lattice=CubicLattice(a=4.0),
+        lattice=CubicLattice(a=LatticeParameter(4.0)),
         atoms=Atoms(
-            Atom(label=f"A{i}", element="Si", x=x, y=y, z=z, u_aniso=u_aniso)
+            Atom(
+                label=f"A{i}",
+                element="Si",
+                x=Parameter(x, refine=False),
+                y=Parameter(y, refine=False),
+                z=Parameter(z, refine=False),
+                u_aniso=None
+                if u_aniso is None
+                else ParameterArray.from_array(u_aniso, refine=False),
+            )
             for i, (x, y, z) in enumerate(xyz)
         ),
     )
@@ -98,7 +108,9 @@ def test_atoms_refine_one_kind_of_parameter_of_every_atom():
     assert not boron.x.refine
 
     # La's site (m-3m) makes U isotropic: only U11 is free
-    lanthanum.u_aniso = [0.01, 0.01, 0.01, 0, 0, 0]
+    lanthanum.u_aniso = ParameterArray.from_array(
+        [0.01, 0.01, 0.01, 0, 0, 0], refine=False
+    )
     atoms.refine_u_aniso()
     u_aniso = lanthanum.u_aniso
     assert u_aniso is not None
@@ -150,9 +162,9 @@ def test_an_atom_without_u_is_isotropic():
     u = [0.01, 0.02, 0.015, 0.003, -0.002, 0.001]
     sites = [[0.1, 0.2, 0.3], [0.4, 0.1, 0.2]]
     mixed = cubic(sites, spacegroup="P1")
-    mixed.atoms[0].u_aniso = u
+    mixed.atoms[0].u_aniso = ParameterArray.from_array(u, refine=False)
     zero = cubic(sites, u_aniso=[0] * 6, spacegroup="P1")
-    zero.atoms[0].u_aniso = u
+    zero.atoms[0].u_aniso = ParameterArray.from_array(u, refine=False)
     np.testing.assert_allclose(
         mixed.calculate_reflections(0.8).intensities,
         zero.calculate_reflections(0.8).intensities,
@@ -187,7 +199,9 @@ def rietveld(*corrections) -> ReitveldRefinement:
 
 
 def test_systematic_shifts():
-    correction = SystematicShifts(sycos=0.01, sysin=0.02)
+    correction = SystematicShifts(
+        sycos=Parameter(0.01, refine=False), sysin=Parameter(0.02, refine=False)
+    )
     two_theta = np.array([20.0, 90.0])
     theta = np.radians(two_theta / 2)
     np.testing.assert_allclose(
@@ -199,18 +213,28 @@ def test_systematic_shifts():
 def test_microstructure_broadens_the_peaks():
     plain = rietveld()
     plain.calculate_profile()
-    broadened = rietveld(Microstructure(size=50, strain=1e-3))
+    broadened = rietveld(
+        Microstructure(
+            size=Parameter(50, refine=False, bounds=[1, np.inf]),
+            strain=Parameter(1e-3, refine=False, bounds=[0, np.inf]),
+        )
+    )
     broadened.calculate_profile()
     assert plain.profile is not None and broadened.profile is not None
-    before = plain.profile.phases[0].fwhm
-    after = broadened.profile.phases[0].fwhm
+    before = plain.profile.phases[0].peak_fwhm
+    after = broadened.profile.phases[0].peak_fwhm
     assert before is not None and after is not None
     assert np.all(after > before)
 
 
 def test_microstructure_size_is_scherrer():
     """Lorentzian FWHM = K lambda / (L cos theta)"""
-    model = rietveld(Microstructure(size=100, strain=0))
+    model = rietveld(
+        Microstructure(
+            size=Parameter(100, refine=False, bounds=[1, np.inf]),
+            strain=Parameter(0, refine=False, bounds=[0, np.inf]),
+        )
+    )
     model.calculate_profile()
     assert model.profile is not None
     phase = model.profile.phases[0]
@@ -250,9 +274,19 @@ def test_a_free_coordinate_refines():
 @pytest.mark.parametrize("size", [20.0, 80.0])
 def test_microstructure_size_refines(size):
     scale = peak_scale()
-    truth = rietveld(Microstructure(size=size, strain=1e-4))
+    truth = rietveld(
+        Microstructure(
+            size=Parameter(size, refine=False, bounds=[1, np.inf]),
+            strain=Parameter(1e-4, refine=False, bounds=[0, np.inf]),
+        )
+    )
     truth.phases[0].scale.value = scale
-    model = rietveld(Microstructure(size=200, strain=1e-4))
+    model = rietveld(
+        Microstructure(
+            size=Parameter(200, refine=False, bounds=[1, np.inf]),
+            strain=Parameter(1e-4, refine=False, bounds=[0, np.inf]),
+        )
+    )
     model.phases[0].scale.value = scale
     model.data.y = truth.calculate_profile()
     model.refine_none()
@@ -280,7 +314,9 @@ def test_a_cif_without_u_aniso_is_isotropic():
 def test_u_set_later_follows_the_site_symmetry():
     structure = cubic([[0, 0, 0]])
     atom = structure.atoms[0]
-    atom.u_aniso = [0.01, 0.02, 0.03, 0.01, 0, 0]
+    atom.u_aniso = ParameterArray.from_array(
+        [0.01, 0.02, 0.03, 0.01, 0, 0], refine=False
+    )
     u = atom.u_aniso
     assert u is not None
     assert free(u) == [True, False, False, False, False, False]
@@ -310,14 +346,26 @@ def test_constrained_u_is_saved_and_loaded(tmp_path):
 def test_an_added_atom_is_constrained(add):
     """x, x, x (site 3m in Pm-3m)"""
     structure = cubic([[0.1, 0.2, 0.3]])
-    atom = Atom(label="B", element="O", x=0.2, y=0.2, z=0.2)
+    atom = Atom(
+        label="B",
+        element="O",
+        x=Parameter(0.2, refine=False),
+        y=Parameter(0.2, refine=False),
+        z=Parameter(0.2, refine=False),
+    )
     add(structure.atoms, atom)
     assert free(xyz(atom)) == [True, False, False]
 
 
 def test_an_atom_added_to_a_copy_is_constrained():
     copied = deepcopy(cubic([[0.1, 0.2, 0.3]]))
-    atom = Atom(label="B", element="O", x=0.2, y=0.2, z=0.2)
+    atom = Atom(
+        label="B",
+        element="O",
+        x=Parameter(0.2, refine=False),
+        y=Parameter(0.2, refine=False),
+        z=Parameter(0.2, refine=False),
+    )
     copied.atoms.append(atom)
     assert free(xyz(atom)) == [True, False, False]
 
@@ -332,7 +380,26 @@ def test_every_hermann_mauguin_symbol_is_its_own_space_group():
 
 
 def test_gdohco3_loads():
-    """P 21 21 21, and ions without their own form factor (C4+)"""
-    structure = Structure.load_from_cif(CIF_DIR / "GdOHCO3.cif")
+    """P 21 21 21, ions without their own form factor (C4+), and a B column
+    that holds U (from ICSD)"""
+    with pytest.warns(UserWarning, match="reading them as U"):
+        structure = Structure.load_from_cif(CIF_DIR / "GdOHCO3.cif")
     assert structure.spacegroup == "P212121"
     assert len(structure.calculate_reflections(1.5406).two_theta) > 0
+    assert float(structure.atoms[0].b_iso) == pytest.approx(8 * np.pi**2 * 0.00813)
+
+
+@pytest.mark.parametrize(
+    "block, b_iso",
+    [
+        ({"_atom_site_B_iso_or_equiv": ["0.5", "1.2(1)"]}, [0.5, 1.2]),
+        (
+            {"_atom_site_U_iso_or_equiv": ["0.01", "0.02"]},
+            [0.08 * np.pi**2, 0.16 * np.pi**2],
+        ),
+        ({}, [0.5, 0.5]),
+        ({"_atom_site_B_iso_or_equiv": ["0", "0"]}, [0, 0]),  # not U-sized
+    ],
+)
+def test_isotropic_displacements_are_read_as_b(block, b_iso):
+    np.testing.assert_allclose(read_b_iso(block, 2), b_iso)

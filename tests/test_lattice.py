@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.fit_engine.lattice import (
     CubicLattice,
@@ -22,7 +23,7 @@ SI_CIF = Path(__file__).resolve().parents[1] / "cifs" / "Si.cif"
 
 
 def test_cubic_lattice():
-    cl = CubicLattice(a=5)
+    cl = CubicLattice(a=LatticeParameter(5))
     params = cl.get_refinement_parameters()
     params["a"] = 5.5
     cl.set_refinement_parameters(params)
@@ -41,7 +42,14 @@ def test_base_lattice_cannot_be_instantiated():
 
 
 def test_lattice_radian_conversions_and_matrix():
-    lattice = TriclinicLattice(a=3.0, b=4.0, c=5.0, alpha=60.0, beta=70.0, gamma=80.0)
+    lattice = TriclinicLattice(
+        a=LatticeParameter(3.0),
+        b=LatticeParameter(4.0),
+        c=LatticeParameter(5.0),
+        alpha=Parameter(60.0, refine=False),
+        beta=Parameter(70.0, refine=False),
+        gamma=Parameter(80.0, refine=False),
+    )
 
     assert np.allclose(lattice.cell_radians()[3:], np.deg2rad([60.0, 70.0, 80.0]))
     assert lattice.cell_radians()[:3] == (3.0, 4.0, 5.0)
@@ -57,16 +65,42 @@ def test_lattice_radian_conversions_and_matrix():
 @pytest.mark.parametrize(
     "lattice, expected_cell",
     [
-        (OrthorhombicLattice(a=2.0, b=3.0, c=4.0), (2.0, 3.0, 4.0, 90, 90, 90)),
-        (TetragonalLattice(a=2.5, c=6.0), (2.5, 2.5, 6.0, 90, 90, 90)),
-        (HexagonalLattice(a=2.0, c=5.0), (2.0, 2.0, 5.0, 90, 90, 120)),
-        (TrigonalLattice(a=2.5, c=5.0), (2.5, 2.5, 5.0, 90, 90, 120)),
-        (RhombohedralLattice(a=4.0, alpha=100.0), (4.0, 4.0, 4.0, 100, 100, 100)),
         (
-            MonoclinicLattice(a=3.0, b=4.0, c=5.0, beta=110.0),
+            OrthorhombicLattice(
+                a=LatticeParameter(2.0),
+                b=LatticeParameter(3.0),
+                c=LatticeParameter(4.0),
+            ),
+            (2.0, 3.0, 4.0, 90, 90, 90),
+        ),
+        (
+            TetragonalLattice(a=LatticeParameter(2.5), c=LatticeParameter(6.0)),
+            (2.5, 2.5, 6.0, 90, 90, 90),
+        ),
+        (
+            HexagonalLattice(a=LatticeParameter(2.0), c=LatticeParameter(5.0)),
+            (2.0, 2.0, 5.0, 90, 90, 120),
+        ),
+        (
+            TrigonalLattice(a=LatticeParameter(2.5), c=LatticeParameter(5.0)),
+            (2.5, 2.5, 5.0, 90, 90, 120),
+        ),
+        (
+            RhombohedralLattice(
+                a=LatticeParameter(4.0), alpha=Parameter(100.0, refine=False)
+            ),
+            (4.0, 4.0, 4.0, 100, 100, 100),
+        ),
+        (
+            MonoclinicLattice(
+                a=LatticeParameter(3.0),
+                b=LatticeParameter(4.0),
+                c=LatticeParameter(5.0),
+                beta=Parameter(110.0, refine=False),
+            ),
             (3.0, 4.0, 5.0, 90, 110.0, 90),
         ),
-        (CubicLattice(a=5.43), (5.43, 5.43, 5.43, 90, 90, 90)),
+        (CubicLattice(a=LatticeParameter(5.43)), (5.43, 5.43, 5.43, 90, 90, 90)),
     ],
 )
 def test_cell_applies_symmetry_constraints(lattice: Lattice, expected_cell):
@@ -76,7 +110,7 @@ def test_cell_applies_symmetry_constraints(lattice: Lattice, expected_cell):
 def test_only_free_parameters_are_stored():
     """Tied and fixed cell parameters are not fields, so they can never be
     refined independently or drift out of sync."""
-    cubic = CubicLattice(a=5.43)
+    cubic = CubicLattice(a=LatticeParameter(5.43))
     assert set(cubic.model_dump()) == {"lattice_type", "a"}
     assert not hasattr(cubic, "b")
 
@@ -132,7 +166,12 @@ def test_lattice_constraints_survive_save_and_load(
     """Regression: a saved cubic lattice used to reload as a plain Lattice
     with a, b, c untied, so they refined independently and broke symmetry."""
     structure = Structure.load_from_cif(SI_CIF)
-    structure.lattice = lattice_cls(**kwargs)
+    structure.lattice = lattice_cls(
+        **{
+            name: LatticeParameter(value) if name in "abc" else Parameter(value)
+            for name, value in kwargs.items()
+        }
+    )
     expected_cell = structure.lattice.cell()
     assert sorted(structure.lattice.get_refinement_parameters()) == refined
 
@@ -146,8 +185,8 @@ def test_lattice_constraints_survive_save_and_load(
 
 
 def test_assigning_a_number_keeps_a_refinable_parameter():
-    cubic = CubicLattice(a=5.43)
-    cubic.a = 5.5
+    cubic = CubicLattice(a=LatticeParameter(5.43))
+    cubic.a.set_value(5.5)
 
     assert isinstance(cubic.a, LatticeParameter)
     assert cubic.cell() == (5.5, 5.5, 5.5, 90, 90, 90)

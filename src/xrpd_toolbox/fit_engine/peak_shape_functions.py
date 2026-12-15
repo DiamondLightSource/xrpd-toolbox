@@ -6,7 +6,7 @@ from typing import Annotated, ClassVar, Literal
 import numpy as np
 from numba import njit
 
-from xrpd_toolbox.core import Parameter, Refinable, refinable
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
 
 # a peak can't be infinitely sharp (its shape would divide by zero)
@@ -196,9 +196,9 @@ class Cagloti(IRF):
     # FWHM^2 = u tan^2(theta) + v tan(theta) + w. u and v can be negative;
     # only the total must be >= 0, which caglioti_fwhm enforces. w is the
     # width^2 as theta -> 0, so is >= 0
-    u: Refinable = refinable(value=0.002)
-    v: Refinable = refinable(value=0.0, refine=False)
-    w: Refinable = refinable(value=0.0006, bounds=[0, np.inf])
+    u: Parameter = Parameter(value=0.002)
+    v: Parameter = Parameter(value=0.0, refine=False)
+    w: Parameter = Parameter(value=0.0006, bounds=[0, np.inf])
 
     def calculate_peak_widths(self, peak_centres: np.ndarray) -> np.ndarray:
         fwhm = caglioti_fwhm(
@@ -228,11 +228,11 @@ class ExtendedCaglioti(IRF):
 
     # FWHM^2 = u tan^2 + v tan + w + x sec + y cos (of theta). As for Cagloti,
     # only the total must be >= 0, which extended_caglioti_fwhm enforces
-    u: Refinable = refinable(value=0.002)
-    v: Refinable = refinable(value=0.0, refine=False)
-    w: Refinable = refinable(value=0.0006, bounds=[0, np.inf])
-    x: Refinable = refinable(value=0.0, refine=False)
-    y: Refinable = refinable(value=0.0, refine=False)
+    u: Parameter = Parameter(value=0.002)
+    v: Parameter = Parameter(value=0.0, refine=False)
+    w: Parameter = Parameter(value=0.0006, bounds=[0, np.inf])
+    x: Parameter = Parameter(value=0.0, refine=False)
+    y: Parameter = Parameter(value=0.0, refine=False)
 
     def calculate_peak_widths(self, peak_centres: np.ndarray) -> np.ndarray:
         fwhm = extended_caglioti_fwhm(
@@ -285,14 +285,14 @@ class ThompsonCoxHastingsWidths(IRF):
     # Gaussian FWHM^2 = u tan^2(theta) + v tan(theta) + w (Caglioti). u and v
     # can be negative (v usually is); only the total must be >= 0, which
     # caglioti_fwhm enforces. w is the width^2 as theta -> 0, so is >= 0
-    u: Refinable = refinable(value=0.002)
-    v: Refinable = refinable(value=0.0, refine=False)
-    w: Refinable = refinable(value=0.0006, bounds=[0, np.inf])
+    u: Parameter = Parameter(value=0.002)
+    v: Parameter = Parameter(value=0.0, refine=False)
+    w: Parameter = Parameter(value=0.0006, bounds=[0, np.inf])
 
     # Lorentzian FWHM = x / cos(theta) + y tan(theta): size and strain
     # broadening, each of which can only add width
-    x: Refinable = refinable(value=0.003, bounds=[0, np.inf])
-    y: Refinable = refinable(value=0.01, bounds=[0, np.inf])
+    x: Parameter = Parameter(value=0.003, bounds=[0, np.inf])
+    y: Parameter = Parameter(value=0.01, bounds=[0, np.inf])
 
     def calculate_peak_widths(
         self,
@@ -322,10 +322,10 @@ class TCHZ(ThompsonCoxHastingsWidths):
 
     # asymmetry, see berar_baldinozzi_asymmetry. 0 is a symmetric peak; the
     # sign sets which side the tail is on, so they are unbounded
-    p1: Refinable = refinable(value=0.0)
-    p2: Refinable = refinable(value=0.0)
-    p3: Refinable = refinable(value=0.0, refine=False)
-    p4: Refinable = refinable(value=0.0, refine=False)
+    p1: Parameter = Parameter(value=0.0)
+    p2: Parameter = Parameter(value=0.0)
+    p3: Parameter = Parameter(value=0.0, refine=False)
+    p4: Parameter = Parameter(value=0.0, refine=False)
 
     def calculate_profile(
         self,
@@ -544,8 +544,8 @@ class FCJPseudoVoigt(ThompsonCoxHastingsWidths):
     # sample and detector half-heights over the diffractometer radius. They
     # set the axial divergence: 0 is a symmetric peak. Strongly correlated
     # with each other, so h_l is fixed by default
-    s_l: Refinable = refinable(value=0.005, bounds=[0, np.inf])
-    h_l: Refinable = refinable(value=0.005, refine=False, bounds=[0, np.inf])
+    s_l: Parameter = Parameter(value=0.005, bounds=[0, np.inf])
+    h_l: Parameter = Parameter(value=0.005, refine=False, bounds=[0, np.inf])
     # h_l / s_l, in [0, 1], when both heights are refined: unused (None) unless
     # ReitveldRefinement.refine_axial_heights constrains h_l = s_l * h_l_ratio.
     # The profile is the same with s_l and h_l swapped, so the data cannot say
@@ -602,15 +602,15 @@ class ModifiedPearsonVII(IRF):
     irf_type: Literal["MPV"] = "MPV"
 
     # Caglioti width, as for Cagloti
-    u: Refinable = refinable(value=0.002)
-    v: Refinable = refinable(value=0.0, refine=False)
-    w: Refinable = refinable(value=0.0006, bounds=[0, np.inf])
+    u: Parameter = Parameter(value=0.002)
+    v: Parameter = Parameter(value=0.0, refine=False)
+    w: Parameter = Parameter(value=0.0006, bounds=[0, np.inf])
 
     # shape exponent. Like u and v, m1 and m2 can be negative: only the total
     # must be > 0.5, which calculate_exponents enforces
-    m0: Refinable = refinable(value=1.5)
-    m1: Refinable = refinable(value=0.0, refine=False)
-    m2: Refinable = refinable(value=0.0, refine=False)
+    m0: Parameter = Parameter(value=1.5)
+    m1: Parameter = Parameter(value=0.0, refine=False)
+    m2: Parameter = Parameter(value=0.0, refine=False)
 
     def calculate_peak_widths(self, peak_centres: np.ndarray) -> np.ndarray:
         fwhm = caglioti_fwhm(peak_centres, float(self.u), float(self.v), float(self.w))

@@ -11,12 +11,12 @@ corrected reflections.
 
 To add a new kind of correction, subclass ProfileCorrection and override
 correct_intensities / correct_positions (for per-reflection corrections) or
-apply (to change anything else in the Profile). Its Refinable fields are
+apply (to change anything else in the Profile). Its Parameter fields are
 refined like any other parameter, and it is saved and loaded like the
 built-in corrections (see Component), eg.
 
     class IntensityTilt(ProfileCorrection):
-        slope: Refinable = refinable(value=0)
+        slope: Parameter = Parameter(value=0)
 
         def correct_intensities(self, two_theta, intensities):
             return intensities * (1 + float(self.slope) * two_theta)
@@ -26,7 +26,7 @@ from typing import Annotated, ClassVar, Literal
 
 import numpy as np
 
-from xrpd_toolbox.core import Refinable, refinable
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
 from xrpd_toolbox.fit_engine.intensity_corrections import (
     capillary_absorption,
@@ -50,10 +50,10 @@ class ProfileCorrection(Component):
     def apply(self, profile: Profile) -> None:
         """Correct the profile's reflections in place"""
         for phase in profile.phases:
-            phase.intensities = self.correct_intensities(
-                phase.bragg_two_theta, phase.intensities
+            phase.peak_intensities = self.correct_intensities(
+                phase.bragg_two_theta, phase.peak_intensities
             )
-            phase.positions = phase.positions + self.correct_positions(
+            phase.peak_positions = phase.peak_positions + self.correct_positions(
                 phase.bragg_two_theta
             )
 
@@ -80,7 +80,7 @@ class Polarisation(ProfileCorrection):
 
     correction_type: Literal["polarisation"] = "polarisation"
 
-    fraction: Refinable = refinable(value=0.95, refine=False, bounds=[0, 1])
+    fraction: Parameter = Parameter(value=0.95, refine=False, bounds=[0, 1])
 
     def correct_intensities(
         self, two_theta: np.ndarray, intensities: np.ndarray
@@ -97,7 +97,7 @@ class CapillaryAbsorption(ProfileCorrection):
 
     correction_type: Literal["capillary_absorption"] = "capillary_absorption"
 
-    mu_r: Refinable = refinable(value=0, refine=False, bounds=[0, 1.5])
+    mu_r: Parameter = Parameter(value=0, refine=False, bounds=[0, 1.5])
 
     def correct_intensities(
         self, two_theta: np.ndarray, intensities: np.ndarray
@@ -114,8 +114,8 @@ class SurfaceRoughness(ProfileCorrection):
 
     correction_type: Literal["surface_roughness"] = "surface_roughness"
 
-    p: Refinable = refinable(value=0.5, bounds=[0, 1])
-    q: Refinable = refinable(value=0, bounds=[0, np.inf])
+    p: Parameter = Parameter(value=0.5, bounds=[0, 1])
+    q: Parameter = Parameter(value=0, bounds=[0, np.inf])
 
     def correct_intensities(
         self, two_theta: np.ndarray, intensities: np.ndarray
@@ -137,8 +137,8 @@ class SampleDisplacement(ProfileCorrection):
 
     correction_type: Literal["sample_displacement"] = "sample_displacement"
 
-    perpendicular: Refinable = refinable(value=0)
-    parallel: Refinable = refinable(value=0)
+    perpendicular: Parameter = Parameter(value=0)
+    parallel: Parameter = Parameter(value=0)
 
     def correct_positions(self, two_theta: np.ndarray) -> np.ndarray:
         two_theta_radians = np.radians(two_theta)
@@ -158,8 +158,8 @@ class SystematicShifts(ProfileCorrection):
 
     correction_type: Literal["systematic_shifts"] = "systematic_shifts"
 
-    sycos: Refinable = refinable(value=0)
-    sysin: Refinable = refinable(value=0)
+    sycos: Parameter = Parameter(value=0)
+    sysin: Parameter = Parameter(value=0)
 
     def correct_positions(self, two_theta: np.ndarray) -> np.ndarray:
         theta = np.radians(two_theta / 2)
@@ -179,9 +179,9 @@ class Microstructure(ProfileCorrection):
 
     correction_type: Literal["microstructure"] = "microstructure"
 
-    size: Refinable = refinable(value=1000, bounds=[1, np.inf])
+    size: Parameter = Parameter(value=1000, bounds=[1, np.inf])
     # not 0, where the Gaussian width doesn't change with it
-    strain: Refinable = refinable(value=1e-4, bounds=[0, np.inf])
+    strain: Parameter = Parameter(value=1e-4, bounds=[0, np.inf])
     scherrer_constant: float = 0.9
 
     def apply(self, profile: Profile) -> None:

@@ -72,7 +72,7 @@ def test_surface_roughness_starts_smooth_and_corrects_the_intensities():
     def intensities(model: ReitveldRefinement) -> np.ndarray:
         model.calculate_profile()
         assert model.profile is not None
-        return model.profile.phases[0].intensities
+        return model.profile.phases[0].peak_intensities
 
     roughness = SurfaceRoughness()
     smooth = intensities(make_model(corrections=[]))
@@ -94,7 +94,7 @@ def make_model(data_type: DataType = "xray", **kwargs) -> ReitveldRefinement:
         x=x,
         y=np.ones_like(x),
         x_unit="tth",
-        wavelength=0.8,
+        wavelength=Parameter(0.8, refine=False),
         data_type=data_type,
     )
     return ReitveldRefinement(data=data, phases=Phases.from_cif(SI), **kwargs)
@@ -111,15 +111,22 @@ def test_polarisation_and_absorption_correct_the_intensities():
     intensities = np.ones_like(two_theta)
 
     np.testing.assert_allclose(
-        Polarisation(fraction=0.7).correct_intensities(two_theta, intensities),
+        Polarisation(fraction=Parameter(0.7, refine=False)).correct_intensities(
+            two_theta, intensities
+        ),
         polarisation_factor(THETA, 0.7),
     )
     np.testing.assert_allclose(
-        CapillaryAbsorption(mu_r=0.4).correct_intensities(two_theta, intensities),
+        CapillaryAbsorption(mu_r=Parameter(0.4, refine=False)).correct_intensities(
+            two_theta, intensities
+        ),
         capillary_absorption(THETA, 0.4),
     )
     # neither moves the peaks
-    for correction in [Polarisation(), CapillaryAbsorption(mu_r=0.4)]:
+    for correction in [
+        Polarisation(),
+        CapillaryAbsorption(mu_r=Parameter(0.4, refine=False)),
+    ]:
         np.testing.assert_array_equal(correction.correct_positions(two_theta), 0)
 
 
@@ -129,7 +136,10 @@ def test_corrections_are_all_applied_to_the_pattern():
     assert model.profile is not None
     uncorrected = model.profile.intensity.copy()
 
-    model.corrections = [Polarisation(fraction=0.5), CapillaryAbsorption(mu_r=0.5)]
+    model.corrections = [
+        Polarisation(fraction=Parameter(0.5, refine=False)),
+        CapillaryAbsorption(mu_r=Parameter(0.5, refine=False)),
+    ]
     model.calculate_profile()
     assert model.profile is not None
 
@@ -156,7 +166,12 @@ def test_displacement_shifts_peaks_by_cos_and_sin_two_theta():
     assert model.profile is not None
     positions = model.profile.reflections[0].positions
 
-    model.corrections.append(SampleDisplacement(perpendicular=0.01, parallel=0.02))
+    model.corrections.append(
+        SampleDisplacement(
+            perpendicular=Parameter(0.01, refine=False),
+            parallel=Parameter(0.02, refine=False),
+        )
+    )
     model.calculate_profile()
     assert model.profile is not None
     shifted = model.profile.reflections[0].positions
@@ -221,8 +236,8 @@ def test_b_iso_lowers_high_angle_intensities():
 def test_corrections_save_and_load_as_their_own_classes(tmp_path, extension):
     model = make_model(
         corrections=[
-            Polarisation(fraction=1.0),
-            CapillaryAbsorption(mu_r=0.3),
+            Polarisation(fraction=Parameter(1.0, refine=False)),
+            CapillaryAbsorption(mu_r=Parameter(0.3, refine=False)),
             SampleDisplacement(perpendicular=Parameter(value=0.1)),
         ]
     )

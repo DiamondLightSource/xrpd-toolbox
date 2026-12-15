@@ -165,14 +165,15 @@ class SampleAligner(Model[XYEData]):
             else:
                 peak_cls = peak_factory(peak_type)
 
-                sample_peak = peak_cls.model_validate(peak)
+                sample_peak = peak_cls(
+                    amplitude=Parameter(peak["amplitude"], bounds=[0, np.inf]),
+                    centre=Parameter(
+                        peak["centre"], bounds=[self.data.x.min(), self.data.x.max()]
+                    ),
+                    fwhm=Parameter(peak["fwhm"], bounds=[0, np.inf]),
+                )
                 sample_peak.refine_all()
                 sample_peak.normalised = False
-                assert isinstance(sample_peak.centre, Parameter)
-                sample_peak.centre.bounds = [
-                    self.data.x.min(),
-                    self.data.x.max(),
-                ]
                 # assert isinstance(sample_peak.fwhm, Parameter)
                 # sample_peak.fwhm.bounds = [
                 #     0,
@@ -462,7 +463,11 @@ def fake_sample_alignment_i15_1(
     fake_centre = sample_positions[int(len(sample_positions) / 2)]
     fake_centre = float(fake_centre)
 
-    fake_peak = GaussianPeak(amplitude=1, centre=fake_centre, fwhm=0.5)
+    fake_peak = GaussianPeak(
+        amplitude=Parameter(1, refine=False, bounds=[0, np.inf]),
+        centre=Parameter(fake_centre, refine=False),
+        fwhm=Parameter(0.5, refine=False, bounds=[0, np.inf]),
+    )
 
     fake_sample_centre_result = SampleCenteringResult(
         centre=fake_centre, peaks=[fake_peak], scores=[1.0]

@@ -1,4 +1,4 @@
-"""Arithmetic on Parameters links: irf.y = irf.w + irf.u * 3.14 makes irf.y
+"""Arithmetic on Parameters links: irf.y.set_value(irf.w + irf.u * 3.14) makes irf.y
 follow irf.w and irf.u (see xrpd_toolbox.core.Expression)"""
 
 import copy
@@ -10,8 +10,6 @@ from xrpd_toolbox.core import (
     Expression,
     Parameter,
     ParameterArray,
-    Refinable,
-    refinable,
 )
 from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
 from xrpd_toolbox.fit_engine.lattice import LatticeParameter
@@ -20,18 +18,18 @@ from xrpd_toolbox.fit_engine.peak_shape_functions import FCJPseudoVoigt
 
 
 class Inner(RefinementBaseModel):
-    b: Refinable = refinable(2.0)
+    b: Parameter = Parameter(2.0)
     values: ParameterArray = ParameterArray([1.0, 2.0, 3.0])
 
 
 class Outer(RefinementBaseModel):
-    a: Refinable = refinable(1.0)
+    a: Parameter = Parameter(1.0)
     inner: Inner = Inner()
 
 
 def test_assigning_an_expression_links():
     irf = FCJPseudoVoigt()
-    irf.y = irf.w + (irf.u * 3.14)
+    irf.y.set_value(irf.w + (irf.u * 3.14))
 
     assert isinstance(irf.y.expr, Expression)
     assert irf.y.value == pytest.approx(irf.w.value + irf.u.value * 3.14)
@@ -43,7 +41,7 @@ def test_assigning_an_expression_links():
 
 def test_links_follow_a_refinement_step():
     model = Outer()
-    model.inner.b = model.a * 2 + model.inner.values[1]
+    model.inner.b.set_value(model.a * 2 + model.inner.values[1])
     table = bind_parameters(model)
     assert model.inner.b not in [table.names[i] for i in table.free]
 
@@ -53,8 +51,8 @@ def test_links_follow_a_refinement_step():
 
 def test_links_are_saved_as_constraints():
     model = Outer()
-    model.inner.b = model.a * 2 + model.inner.values[1]
-    model.inner.values[0].link(-model.a)
+    model.inner.b.set_value(model.a * 2 + model.inner.values[1])
+    model.inner.values[0].set_value(-model.a)
 
     dump = model.model_dump()
     assert dump["inner"]["b"]["expr"] == "(a * 2.0) + inner.values[1]"
@@ -69,23 +67,37 @@ def test_links_are_saved_as_constraints():
 
 def test_a_link_outside_the_saved_model_is_an_error():
     model = Outer()
-    model.a = Parameter(3.0) * 2
+    model.a.set_value(Parameter(3.0) * 2)
     with pytest.raises(ValueError, match="isn't in the model being saved"):
         model.model_dump()
 
 
-def test_a_number_unlinks():
+def test_a_number_needs_unlink_first():
     model = Outer()
-    model.a = model.inner.b * 2
-    model.a = 0.5
+    model.a.set_value(model.inner.b * 2)
+    with pytest.raises(ValueError, match="unlink"):
+        model.a.set_value(0.5)
+
+    model.a.unlink()
     assert model.a.expr is None
+    assert model.a.value == model.a.initial_value == 4.0  # where it was
+    model.a.set_value(0.5)
     assert model.a.value == 0.5
+
+
+def test_a_constraint_replaces_a_constraint():
+    model = Outer()
+    model.a.set_value(model.inner.b * 2)
+    model.a.set_value("inner.b * 3")
+    assert model.a.expr == "inner.b * 3"
+    model.apply_constraints()
+    assert model.a.value == 6.0
 
 
 def test_linking_to_itself_is_an_error():
     model = Outer()
     with pytest.raises(ValueError, match="linked to itself"):
-        model.a.link(model.a + 1)
+        model.a.set_value(model.a + 1)
 
 
 def test_a_linked_number_in_the_constructor():
@@ -97,7 +109,7 @@ def test_a_linked_number_in_the_constructor():
 
 def test_deep_copies_link_to_the_copies():
     model = Outer()
-    model.inner.b = model.a * 2
+    model.inner.b.set_value(model.a * 2)
     copied = copy.deepcopy(model)
     copied.a.value = 7.0
     copied.apply_constraints()
@@ -131,9 +143,9 @@ def test_expressions_render_as_constraints():
 
 
 class Chain(RefinementBaseModel):
-    a: Refinable = refinable(1.0)
-    b: Refinable = refinable(2.0)
-    c: Refinable = refinable(3.0)
+    a: Parameter = Parameter(1.0)
+    b: Parameter = Parameter(2.0)
+    c: Parameter = Parameter(3.0)
 
 
 def _linked(how: str, expression: Expression, **kwargs) -> Parameter:
@@ -243,13 +255,13 @@ def test_parameters_linked_to_different_expressions_differ():
 def test_a_linked_parameter_cannot_be_relinked_to_itself():
     linked = Parameter(Parameter(2.0) * 3)
     with pytest.raises(ValueError, match="linked to itself"):
-        linked.expr = linked * 2
+        linked.set_value(linked * 2)
 
 
 def test_linked_parameters_can_depend_on_each_other():
     model = Chain()
     model.c = Parameter(model.b * 2)
-    model.b.link(model.a + 1)  # c is evaluated after b, whatever the order
+    model.b.set_value(model.a + 1)  # c is evaluated after b, whatever the order
     model.a.value = 4.0
     model.apply_constraints()
     assert model.b.value == 5.0
@@ -258,8 +270,8 @@ def test_linked_parameters_can_depend_on_each_other():
 
 def test_circular_links_are_an_error():
     model = Chain()
-    model.a.link(model.b * 2)
-    model.b.link(model.a + 1)
+    model.a.set_value(model.b * 2)
+    model.b.set_value(model.a + 1)
     with pytest.raises(ValueError, match="Circular"):
         model.apply_constraints()
 

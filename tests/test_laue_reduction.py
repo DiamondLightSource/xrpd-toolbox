@@ -7,10 +7,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.atom import Atom, Atoms
 from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.fit_engine.lattice import (
     HexagonalLattice,
+    LatticeParameter,
     MonoclinicLattice,
     OrthorhombicLattice,
     TetragonalLattice,
@@ -23,7 +25,13 @@ CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
 def atoms(elements, xyz) -> Atoms:
     return Atoms(
-        Atom(label=f"{e}{i}", element=e, x=x, y=y, z=z)
+        Atom(
+            label=f"{e}{i}",
+            element=e,
+            x=Parameter(x, refine=False),
+            y=Parameter(y, refine=False),
+            z=Parameter(z, refine=False),
+        )
         for i, (e, (x, y, z)) in enumerate(zip(elements, xyz, strict=True))
     )
 
@@ -31,34 +39,48 @@ def atoms(elements, xyz) -> Atoms:
 STRUCTURES = {
     "triclinic P-1": lambda: Structure(
         spacegroup="P-1",
-        lattice=TriclinicLattice(a=5.1, b=6.2, c=7.3, alpha=95, beta=101, gamma=88),
+        lattice=TriclinicLattice(
+            a=LatticeParameter(5.1),
+            b=LatticeParameter(6.2),
+            c=LatticeParameter(7.3),
+            alpha=Parameter(95, refine=False),
+            beta=Parameter(101, refine=False),
+            gamma=Parameter(88, refine=False),
+        ),
         atoms=atoms(["Zr", "O"], [[0.27, 0.04, 0.21], [0.07, 0.33, 0.34]]),
     ),
     "monoclinic P21/c": lambda: Structure(
         spacegroup="P21/c",
-        lattice=MonoclinicLattice(a=5.1, b=6.2, c=7.3, beta=101.0),
+        lattice=MonoclinicLattice(
+            a=LatticeParameter(5.1),
+            b=LatticeParameter(6.2),
+            c=LatticeParameter(7.3),
+            beta=Parameter(101.0, refine=False),
+        ),
         atoms=atoms(["Zr", "O"], [[0.27, 0.04, 0.21], [0.07, 0.33, 0.34]]),
     ),
     "orthorhombic Pnma": lambda: Structure(
         spacegroup="Pnma",
-        lattice=OrthorhombicLattice(a=5.5, b=7.7, c=5.4),
+        lattice=OrthorhombicLattice(
+            a=LatticeParameter(5.5), b=LatticeParameter(7.7), c=LatticeParameter(5.4)
+        ),
         atoms=atoms(
             ["Ca", "Ti", "O"], [[0.0, 0.25, 0.99], [0, 0, 0.5], [0.48, 0.25, 0.07]]
         ),
     ),
     "tetragonal I41/amd": lambda: Structure(
         spacegroup="I41/amd",
-        lattice=TetragonalLattice(a=3.8, c=9.5),
+        lattice=TetragonalLattice(a=LatticeParameter(3.8), c=LatticeParameter(9.5)),
         atoms=atoms(["Ti", "O"], [[0, 0.75, 0.125], [0, 0.75, 0.33]]),
     ),
     "trigonal R-3m": lambda: Structure(
         spacegroup="R-3m",
-        lattice=HexagonalLattice(a=2.5, c=17.0),
+        lattice=HexagonalLattice(a=LatticeParameter(2.5), c=LatticeParameter(17.0)),
         atoms=atoms(["Bi"], [[0, 0, 0.23]]),
     ),
     "hexagonal P63/mmc": lambda: Structure(
         spacegroup="P63/mmc",
-        lattice=HexagonalLattice(a=3.2, c=5.2),
+        lattice=HexagonalLattice(a=LatticeParameter(3.2), c=LatticeParameter(5.2)),
         atoms=atoms(["Mg"], [[1 / 3, 2 / 3, 0.25]]),
     ),
     "cubic Fd-3m": lambda: Structure.load_from_cif(CIF_DIR / "Si.cif"),

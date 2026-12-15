@@ -8,10 +8,7 @@ from pydantic import Field
 from xrpd_toolbox.core import (
     Parameter,
     ParameterArray,
-    Refinable,
-    RefinableArray,
     SerialisableNDArray,
-    refinable,
 )
 from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
 
@@ -51,7 +48,7 @@ class ConstantBackground(Background):
     """This describes a constant background"""
 
     background_type: Literal["ConstantBackground"] = "ConstantBackground"
-    value: Refinable = refinable(value=0)
+    value: Parameter = Parameter(value=0)
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return np.full_like(x, self.value)
@@ -74,8 +71,8 @@ class ConstantBackground(Background):
 class LinearBackground(Background):
     background_type: Literal["LinearBackground"] = "LinearBackground"
 
-    slope: Refinable = refinable(value=0)
-    intercept: Refinable = refinable(value=0)
+    slope: Parameter = Parameter(value=0)
+    intercept: Parameter = Parameter(value=0)
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return float(self.slope) * x + float(self.intercept)
@@ -112,7 +109,7 @@ class ChebyshevBackground(Background):
 
     background_type: Literal["ChebyshevBackground"] = "ChebyshevBackground"
 
-    coefficients: RefinableArray  # coefficients of the Chebyshev polynomial
+    coefficients: ParameterArray  # coefficients of the Chebyshev polynomial
     x_min: float | None = None
     x_max: float | None = None
 
@@ -164,7 +161,11 @@ class ChebyshevBackground(Background):
         x_min = float(np.min(x))
         x_max = float(np.max(x))
 
-        background = cls(coefficients=np.zeros(degree + 1), x_min=x_min, x_max=x_max)
+        background = cls(
+            coefficients=ParameterArray.from_array(np.zeros(degree + 1)),
+            x_min=x_min,
+            x_max=x_max,
+        )
 
         coefficients = np.polynomial.chebyshev.chebfit(
             background._scale_x(x_selected), y_selected, deg=degree
@@ -185,7 +186,7 @@ class LinearInterpolationBackground(Background):
     )
 
     x_sample: SerialisableNDArray = Field(repr=False)
-    y_sample: RefinableArray = Field(repr=False)
+    y_sample: ParameterArray = Field(repr=False)
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return np.interp(x, self.x_sample, self.y_sample)
@@ -224,8 +225,8 @@ class SplitBackground(Background):
 
     background_type: Literal["SplitBackground"] = "SplitBackground"
     split_index: int
-    value1: Refinable
-    value2: Refinable
+    value1: Parameter
+    value2: Parameter
 
     @classmethod
     def estimate(

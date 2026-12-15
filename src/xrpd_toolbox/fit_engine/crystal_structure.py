@@ -26,10 +26,9 @@ from xrpd_toolbox.constants.constants import (
 from xrpd_toolbox.core import (
     DataType,
     Parameter,
-    Refinable,
-    refinable,
+    ParameterArray,
 )
-from xrpd_toolbox.fit_engine.atom import Atoms
+from xrpd_toolbox.fit_engine.atom import Atom, Atoms
 from xrpd_toolbox.fit_engine.background import (
     Background,
 )
@@ -46,6 +45,7 @@ from xrpd_toolbox.fit_engine.intensity_corrections import (
     lorentz_factor,
 )
 from xrpd_toolbox.fit_engine.lattice import (
+    LatticeParameter,
     LatticeType,
     crystal_lattice_factory,
 )
@@ -616,7 +616,12 @@ class Structure(RefinementBaseModel):
         peaks = []
 
         for inten, tth in zip(intensity, peak_centres_two_theta_degrees, strict=True):
-            peaks.append(peak_func(amplitude=inten, centre=tth))
+            peaks.append(
+                peak_func(
+                    amplitude=Parameter(inten, refine=False, bounds=[0, np.inf]),
+                    centre=Parameter(tth, refine=False),
+                )
+            )
 
         return peaks
 
@@ -642,10 +647,19 @@ class Structure(RefinementBaseModel):
         peaks = []
 
         for inten, tth in zip(intensity, two_theta_degrees, strict=True):
-            peaks.append(peak_func(amplitude=inten, centre=tth))
+            peaks.append(
+                peak_func(
+                    amplitude=Parameter(inten, refine=False, bounds=[0, np.inf]),
+                    centre=Parameter(tth, refine=False),
+                )
+            )
 
         profile = PeakProfile(
-            x=x, peaks=peaks, background=backround, phase_scale=phase_scale, wdt=wdt
+            x=x,
+            peaks=peaks,
+            background=backround,
+            phase_scale=Parameter(phase_scale, refine=False, bounds=[0, np.inf]),
+            wdt=wdt,
         )
 
         return profile.calculate_profile()
@@ -754,6 +768,16 @@ class Structure(RefinementBaseModel):
         plt.show()
 
 
+def _atom(site: dict[str, Any]) -> Atom:
+    """An Atom from a site read from a cif (see read_cif)"""
+    atom = Atom(label=site["label"], element=site["element"])
+    for name in ("x", "y", "z", "b_iso", "occupancy"):
+        getattr(atom, name).set_value(site[name])
+    if site["u_aniso"] is not None:
+        atom.u_aniso = ParameterArray.from_array(site["u_aniso"], refine=False)
+    return atom
+
+
 def cif_to_structure(cif_filepath: str | Path) -> Structure:
     spacegroup_symbol, lattice, atoms, symmetry_operations, name = read_cif(
         str(cif_filepath)
@@ -764,13 +788,19 @@ def cif_to_structure(cif_filepath: str | Path) -> Structure:
     spacegroup = sg.spacegroup
     crystal_class = sg["crystal_class"]
 
+    # the cell is refined, the atoms fixed (see Atom)
     latticecls = crystal_lattice_factory(crystal_class)
-    lattice = latticecls.model_validate(lattice)
+    lattice = latticecls.model_validate(
+        {
+            name: LatticeParameter(value) if name in "abc" else Parameter(value)
+            for name, value in lattice.items()
+        }
+    )
 
     structure = Structure(
         spacegroup=spacegroup,
         lattice=lattice,
-        atoms=atoms,
+        atoms=Atoms(_atom(site) for site in atoms),
         source=str(cif_filepath),
         name=name,
         # symmetry_operations=symmetry_operations,
@@ -800,7 +830,7 @@ class Phase(RefinementBaseModel):
     the refinement's corrections, which apply to every phase."""
 
     structure: Structure
-    scale: Refinable = refinable(1.0, bounds=[0, np.inf])
+    scale: Parameter = Parameter(1.0, bounds=[0, np.inf])
     corrections: list[ProfileCorrectionType] = Field(default_factory=list)
 
     @classmethod

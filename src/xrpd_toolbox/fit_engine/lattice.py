@@ -8,17 +8,12 @@ lattice contains exactly its free parameters.
 """
 
 from abc import abstractmethod
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import Annotated, Literal
 
 import numpy as np
 from pydantic import Field
 
-from xrpd_toolbox.core import (
-    Parameter,
-    ParameterOrNumber,
-    RefinableAttribute,
-    RefinableField,
-)
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
 
 MIN_POSSIBLE_LATTICE = (
@@ -27,22 +22,12 @@ MIN_POSSIBLE_LATTICE = (
 
 
 class LatticeParameter(Parameter):
-    """A cell length: by default no smaller than a hydrogen atom"""
+    """A cell length in Angstrom: by default no smaller than a hydrogen atom.
+    (Cell angles are Parameters, in degrees.)"""
 
     __slots__ = ()
     default_bounds = (MIN_POSSIBLE_LATTICE, np.inf)
 
-
-# a cell length in Angstrom, given as a number or a Parameter and stored as a
-# LatticeParameter. Unlike other Refinable values a number is refined, as a
-# lattice from a CIF is
-# a cell angle in degrees, given as a number or a Parameter, stored as a Parameter
-if TYPE_CHECKING:
-    Length = RefinableAttribute[LatticeParameter, ParameterOrNumber]
-    Angle = RefinableAttribute[Parameter, ParameterOrNumber]
-else:
-    Length = Annotated[LatticeParameter, RefinableField(LatticeParameter, refine=True)]
-    Angle = Annotated[Parameter, RefinableField(Parameter, refine=True)]
 
 CellParameters = tuple[float, float, float, float, float, float]
 
@@ -93,12 +78,12 @@ class TriclinicLattice(Lattice):
     """The most general lattice: a, b, c, alpha, beta, gamma all independent"""
 
     lattice_type: Literal["triclinic"] = "triclinic"
-    a: Length
-    b: Length
-    c: Length
-    alpha: Angle
-    beta: Angle
-    gamma: Angle
+    a: LatticeParameter
+    b: LatticeParameter
+    c: LatticeParameter
+    alpha: Parameter
+    beta: Parameter
+    gamma: Parameter
 
     def cell(self) -> CellParameters:
         return (
@@ -115,10 +100,10 @@ class MonoclinicLattice(Lattice):
     """alpha = gamma = 90"""
 
     lattice_type: Literal["monoclinic"] = "monoclinic"
-    a: Length
-    b: Length
-    c: Length
-    beta: Angle
+    a: LatticeParameter
+    b: LatticeParameter
+    c: LatticeParameter
+    beta: Parameter
 
     def cell(self) -> CellParameters:
         return float(self.a), float(self.b), float(self.c), 90.0, float(self.beta), 90.0
@@ -128,9 +113,9 @@ class OrthorhombicLattice(Lattice):
     """alpha = beta = gamma = 90"""
 
     lattice_type: Literal["orthorhombic"] = "orthorhombic"
-    a: Length
-    b: Length
-    c: Length
+    a: LatticeParameter
+    b: LatticeParameter
+    c: LatticeParameter
 
     def cell(self) -> CellParameters:
         return float(self.a), float(self.b), float(self.c), 90.0, 90.0, 90.0
@@ -140,8 +125,8 @@ class TetragonalLattice(Lattice):
     """a = b and alpha = beta = gamma = 90"""
 
     lattice_type: Literal["tetragonal"] = "tetragonal"
-    a: Length
-    c: Length
+    a: LatticeParameter
+    c: LatticeParameter
 
     def cell(self) -> CellParameters:
         a = float(self.a)
@@ -152,8 +137,8 @@ class TrigonalLattice(Lattice):
     """a = b and alpha = beta = 90, gamma = 120 (hexagonal axes)"""
 
     lattice_type: Literal["trigonal"] = "trigonal"
-    a: Length
-    c: Length
+    a: LatticeParameter
+    c: LatticeParameter
 
     def cell(self) -> CellParameters:
         a = float(self.a)
@@ -164,8 +149,8 @@ class HexagonalLattice(Lattice):
     """a = b and alpha = beta = 90, gamma = 120"""
 
     lattice_type: Literal["hexagonal"] = "hexagonal"
-    a: Length
-    c: Length
+    a: LatticeParameter
+    c: LatticeParameter
 
     def cell(self) -> CellParameters:
         a = float(self.a)
@@ -176,8 +161,8 @@ class RhombohedralLattice(Lattice):
     """a = b = c and alpha = beta = gamma (rhombohedral axes)"""
 
     lattice_type: Literal["rhombohedral"] = "rhombohedral"
-    a: Length
-    alpha: Angle
+    a: LatticeParameter
+    alpha: Parameter
 
     def cell(self) -> CellParameters:
         a, alpha = float(self.a), float(self.alpha)
@@ -188,7 +173,7 @@ class CubicLattice(Lattice):
     """a = b = c and alpha = beta = gamma = 90"""
 
     lattice_type: Literal["cubic"] = "cubic"
-    a: Length
+    a: LatticeParameter
 
     def cell(self) -> CellParameters:
         a = float(self.a)
@@ -232,4 +217,4 @@ def crystal_lattice_factory(crystal_class: str):
 
 
 if __name__ == "__main__":
-    CubicLattice(a=5.4)
+    CubicLattice(a=LatticeParameter(5.4))

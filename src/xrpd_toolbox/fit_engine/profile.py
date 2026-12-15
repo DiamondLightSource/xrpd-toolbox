@@ -24,17 +24,17 @@ class PhaseProfile(XRPDBaseModel):
                             |F| of its reflections (|F| itself when they are
                             all symmetry equivalents)
         multiplicities[i]   the number of reflections in the peak
-        positions[i]        where the peak is on the data axis: the Bragg angle
+        peak_positions[i]   where the peak is on the data axis: the Bragg angle
                             plus the zero offset and any position corrections
-        intensities[i]      the integrated intensity: multiplicity * |F|^2 / V^2,
+        peak_intensities[i] the integrated intensity: multiplicity * |F|^2 / V^2,
                             Lorentz factor, phase scale and any intensity
                             corrections
-        fwhm[i]             the peak width, from the IRF (once calculated)
+        peak_fwhm[i]        the peak width, from the IRF (once calculated)
         gaussian_broadening[i], lorentzian_broadening[i]
                             sample broadening (FWHM, degrees 2theta) added to
                             the IRF's widths, eg. by Microstructure (None: none)
-    pattern is the phase's calculated intensity at each x (zero until the
-    peaks are calculated).
+    pattern_intensity is the phase's calculated intensity at each x (zero
+    until the peaks are calculated).
     """
 
     name: str | None = None
@@ -42,12 +42,12 @@ class PhaseProfile(XRPDBaseModel):
     bragg_two_theta: SerialisableNDArray = Field(repr=False)
     structure_factors: SerialisableNDArray = Field(repr=False)
     multiplicities: SerialisableNDArray = Field(repr=False)
-    positions: SerialisableNDArray = Field(repr=False)
-    intensities: SerialisableNDArray = Field(repr=False)
-    fwhm: SerialisableNDArray | None = Field(default=None, repr=False)
+    peak_positions: SerialisableNDArray = Field(repr=False)
+    peak_intensities: SerialisableNDArray = Field(repr=False)
+    peak_fwhm: SerialisableNDArray | None = Field(default=None, repr=False)
     gaussian_broadening: SerialisableNDArray | None = Field(default=None, repr=False)
     lorentzian_broadening: SerialisableNDArray | None = Field(default=None, repr=False)
-    pattern: SerialisableNDArray = Field(repr=False)
+    pattern_intensity: SerialisableNDArray = Field(repr=False)
 
     @model_validator(mode="after")
     def check_lengths(self):
@@ -56,8 +56,8 @@ class PhaseProfile(XRPDBaseModel):
             "bragg_two_theta",
             "structure_factors",
             "multiplicities",
-            "positions",
-            "intensities",
+            "peak_positions",
+            "peak_intensities",
         ]:
             if len(getattr(self, name)) != n:
                 raise ValueError(
@@ -83,7 +83,7 @@ class PhaseProfile(XRPDBaseModel):
 
     def reflections(self) -> Reflections:
         """hkl and positions of every reflection"""
-        return Reflections(hkl=self.hkl, positions=self.positions)
+        return Reflections(hkl=self.hkl, positions=self.peak_positions)
 
 
 class Profile(XRPDBaseModel):
@@ -103,7 +103,7 @@ class Profile(XRPDBaseModel):
         """The calculated pattern: background + every phase's pattern"""
         total = np.array(self.background, dtype=float, copy=True)
         for phase in self.phases:
-            total += phase.pattern
+            total += phase.pattern_intensity
         return total
 
     @property

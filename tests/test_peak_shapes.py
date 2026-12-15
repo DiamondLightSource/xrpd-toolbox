@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.peak_shape_functions import (
     TCHZ,
     Cagloti,
@@ -58,7 +59,7 @@ def test_profile_area_is_the_intensity_whatever_the_width(irf_cls):
 
     areas = []
     for w in [0.0006, 0.006]:
-        irf = irf_cls(w=w, wdt=200)  # a wide window, to include the tails
+        irf = irf_cls(w=Parameter(w), wdt=200)  # a wide window, to include the tails
         profile = irf.calculate_profile(x, centre, np.array([2.0]))
         assert np.all(np.isfinite(profile))
         assert x[np.argmax(profile)] == pytest.approx(30.0, abs=1e-3)
@@ -113,22 +114,26 @@ def test_pearson_vii_limits():
 
 
 def test_modified_pearson_exponent_varies_with_angle():
-    irf = ModifiedPearsonVII(m0=1.0, m1=20.0, m2=0.0)
+    irf = ModifiedPearsonVII(
+        m0=Parameter(1.0, refine=False),
+        m1=Parameter(20.0, refine=False),
+        m2=Parameter(0.0, refine=False),
+    )
     m = irf.calculate_exponents(np.array([10.0, 100.0]))
     np.testing.assert_allclose(m, [3.0, 1.2])
 
     # the total exponent is kept where the tails have a finite area
-    irf = ModifiedPearsonVII(m0=-5.0)
+    irf = ModifiedPearsonVII(m0=Parameter(-5.0, refine=False))
     assert np.all(irf.calculate_exponents(np.array([10.0, 100.0])) > 0.5)
 
 
 def test_modified_pearson_shape_and_width_are_independent():
     irf = ModifiedPearsonVII()
-    irf.u = 0.0
+    irf.u.set_value(0.0)
     centres = np.array([30.0])
 
     width_before = widths(irf, centres)
-    irf.m0 = 10.0
+    irf.m0.set_value(10.0)
     np.testing.assert_allclose(widths(irf, centres), width_before)
 
 
@@ -217,7 +222,9 @@ def test_fcj_asymmetry_fades_towards_90_degrees():
 
 
 def test_fcj_with_no_divergence_is_a_symmetric_pseudo_voigt():
-    irf = FCJPseudoVoigt(s_l=0.0, h_l=0.0)
+    irf = FCJPseudoVoigt(
+        s_l=Parameter(0.0, refine=False), h_l=Parameter(0.0, refine=False)
+    )
     x = np.linspace(25, 35, 100001)
     fwhm, eta = irf.calculate_peak_widths(np.array([30.0]))
 
@@ -230,7 +237,9 @@ def test_fcj_with_no_divergence_is_a_symmetric_pseudo_voigt():
 
 def test_fcj_profile_has_a_low_angle_tail_and_keeps_its_area():
     x = np.linspace(5, 15, 400001)
-    irf = FCJPseudoVoigt(s_l=0.02, h_l=0.02, wdt=200)
+    irf = FCJPseudoVoigt(
+        s_l=Parameter(0.02, refine=False), h_l=Parameter(0.02, refine=False), wdt=200
+    )
 
     profile = irf.calculate_profile(x, np.array([10.0]), np.array([1.0]))
 

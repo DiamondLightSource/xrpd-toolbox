@@ -7,9 +7,10 @@ import numpy as np
 import pytest
 
 import xrpd_toolbox.fit_engine.crystal_structure as crystal_structure
-from xrpd_toolbox.core import ScatteringData
+from xrpd_toolbox.core import Parameter, ScatteringData
 from xrpd_toolbox.fit_engine.background import LinearInterpolationBackground
 from xrpd_toolbox.fit_engine.crystal_structure import Phases, Structure
+from xrpd_toolbox.fit_engine.lattice import LatticeParameter
 from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
 
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
@@ -91,7 +92,9 @@ def refined_silicon() -> ReitveldRefinement:
     x = np.linspace(10, 60, 3001)
     y = 100 + 0.5 * x
     model = ReitveldRefinement(
-        data=ScatteringData(title="t", x=x, y=y, x_unit="tth", wavelength=0.8),
+        data=ScatteringData(
+            title="t", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8, refine=False)
+        ),
         phases=Phases.from_cif(CIF_DIR / "Si.cif"),
         background=LinearInterpolationBackground.estimate(x, y, points=4),
     )
@@ -166,19 +169,30 @@ def low_symmetry_structures() -> dict[str, Structure]:
 
     def atoms(elements, xyz):
         return Atoms(
-            Atom(label=f"{e}{i}", element=e, x=x, y=y, z=z)
+            Atom(
+                label=f"{e}{i}",
+                element=e,
+                x=Parameter(x, refine=False),
+                y=Parameter(y, refine=False),
+                z=Parameter(z, refine=False),
+            )
             for i, (e, (x, y, z)) in enumerate(zip(elements, xyz, strict=True))
         )
 
     return {
         "P21/c": Structure(
             spacegroup="P21/c",
-            lattice=MonoclinicLattice(a=5.1, b=6.2, c=7.3, beta=101.0),
+            lattice=MonoclinicLattice(
+                a=LatticeParameter(5.1),
+                b=LatticeParameter(6.2),
+                c=LatticeParameter(7.3),
+                beta=Parameter(101.0, refine=False),
+            ),
             atoms=atoms(["Zr", "O"], [[0.27, 0.04, 0.21], [0.07, 0.33, 0.34]]),
         ),
         "P63/mmc": Structure(
             spacegroup="P63/mmc",
-            lattice=HexagonalLattice(a=3.2, c=5.2),
+            lattice=HexagonalLattice(a=LatticeParameter(3.2), c=LatticeParameter(5.2)),
             atoms=atoms(["Mg"], [[1 / 3, 2 / 3, 0.25]]),
         ),
     }

@@ -7,12 +7,10 @@ from xrpd_toolbox.core import (
     Expression,
     Parameter,
     ParameterArray,
-    Refinable,
     ScatteringData,
     XRPDBaseModel,
     XYEData,
     evaluate_expression,
-    refinable,
     safe_exp,
     safe_pow,
     to_ndarray,
@@ -275,7 +273,7 @@ class NestedRefinementModel(RefinementBaseModel):
 
 
 class RefinementModelUnderTest(RefinementBaseModel):
-    a: Refinable = refinable(1.5)
+    a: Parameter = Parameter(1.5)
     b: Parameter = Parameter(value=2)
     nested: NestedRefinementModel = NestedRefinementModel()
 
@@ -469,7 +467,14 @@ def test_negative_gaussian_width_squared_gives_a_finite_profile():
     from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
 
     # u tan^2 + v tan + w < 0 at high angle, and no Lorentzian broadening
-    irf = TCHZ(u=-1e-3, v=0.0, w=1e-4, x=0.0, y=0.0, p1=-0.1)
+    irf = TCHZ(
+        u=Parameter(-1e-3, refine=False),
+        v=Parameter(0.0, refine=False),
+        w=Parameter(1e-4, refine=False),
+        x=Parameter(0.0, refine=False),
+        y=Parameter(0.0, refine=False),
+        p1=Parameter(-0.1, refine=False),
+    )
     x = np.linspace(5, 120, 5000)
     centres = np.array([10.0, 60.0, 110.0])
 
@@ -496,3 +501,19 @@ def test_negative_caglioti_width_squared_gives_zero_not_nan():
     fwhm = extended_caglioti_fwhm(two_theta, -1e-3, 0.0, 1e-4, 0.0, 0.0)
     assert np.all(np.isfinite(fwhm))
     assert fwhm[0] > 0 and fwhm[-1] == 0
+
+
+def test_parameter_array_set_value():
+    array = ParameterArray([1.0, 2.0, 3.0])
+    array.esd[:] = 0.1
+    array.set_value([4.0, 5.0, 6.0])
+    np.testing.assert_array_equal(array.value, [4.0, 5.0, 6.0])
+    np.testing.assert_array_equal(array.initial_value, [4.0, 5.0, 6.0])
+    assert np.all(np.isnan(array.esd))
+
+    array.set_value(0.0)
+    np.testing.assert_array_equal(array.value, 0.0)
+
+    array[1].set_value(array[0] * 2)
+    with pytest.raises(ValueError, match="constrained"):
+        array.set_value([1.0, 2.0, 3.0])

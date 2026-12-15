@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from abc import abstractmethod
 from collections.abc import Collection, Sequence
-from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, TypeAlias, cast
+from typing import Annotated, ClassVar, Literal, TypeAlias, cast
 
 import numpy as np
 import peakutils
@@ -19,12 +19,7 @@ from scipy.special import erf
 
 from xrpd_toolbox.core import (
     Parameter,
-    ParameterOrNumber,
-    Refinable,
-    RefinableAttribute,
-    RefinableField,
     SerialisableNDArray,
-    refinable,
 )
 from xrpd_toolbox.fit_engine.background import Background
 from xrpd_toolbox.fit_engine.fitting_core import (
@@ -445,19 +440,31 @@ def fit_peaks(
 
             if len(y_fit) == 0:
                 fitted_peaks.append(
-                    GaussianPeak(amplitude=math.nan, centre=math.nan, fwhm=math.nan)
+                    GaussianPeak(
+                        amplitude=Parameter(math.nan, refine=False),
+                        centre=Parameter(math.nan, refine=False),
+                        fwhm=Parameter(math.nan, refine=False),
+                    )
                 )
                 continue
 
             popt, _ = curve_fit(gaussian, x_fit, y_fit, p0=p0, maxfev=10000)  # type: ignore
 
             fitted_peaks.append(
-                GaussianPeak(amplitude=popt[0], centre=popt[1], fwhm=popt[2])
+                GaussianPeak(
+                    amplitude=Parameter(popt[0], refine=False, bounds=[0, np.inf]),
+                    centre=Parameter(popt[1], refine=False),
+                    fwhm=Parameter(popt[2], refine=False, bounds=[0, np.inf]),
+                )
             )
 
         except RuntimeError:
             fitted_peaks.append(
-                GaussianPeak(amplitude=math.nan, centre=math.nan, fwhm=math.nan)
+                GaussianPeak(
+                    amplitude=Parameter(math.nan, refine=False),
+                    centre=Parameter(math.nan, refine=False),
+                    fwhm=Parameter(math.nan, refine=False),
+                )
             )
 
     return fitted_peaks
@@ -495,13 +502,6 @@ def find_and_fit_peaks(x: np.ndarray, y: np.ndarray, smoothing: int = 5) -> list
     return fitted_peaks
 
 
-# a positive refinable value (a number given for it is bounded to [0, inf))
-if TYPE_CHECKING:
-    Positive = RefinableAttribute[Parameter, ParameterOrNumber]
-else:
-    Positive = Annotated[Parameter, RefinableField(bounds=(0.0, np.inf))]
-
-
 class Peak(Component):
     """Abstract base class for parameterised peak models.
 
@@ -512,9 +512,9 @@ class Peak(Component):
 
     type_field: ClassVar[str] = "peak_type"
 
-    amplitude: Positive
-    centre: Refinable
-    fwhm: Positive = refinable(value=0.02, bounds=[0, np.inf])
+    amplitude: Parameter
+    centre: Parameter
+    fwhm: Parameter = Parameter(value=0.02, bounds=[0, np.inf])
     normalised: bool = True  # if normalised the
 
     @abstractmethod
@@ -559,7 +559,7 @@ class PseudoVoigtPeak(Peak):
     peak_type: Literal["pseudo_voigt"] = "pseudo_voigt"
 
     # used for pseudo-voigt - mixing param
-    eta: Refinable = refinable(value=0.5, refine=False, bounds=[0, 1])
+    eta: Parameter = Parameter(value=0.5, refine=False, bounds=[0, 1])
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return pseudo_voigt(
@@ -578,7 +578,7 @@ class TopHatPeak(Peak):
     peak_type: Literal["tophat"] = "tophat"
 
     # used for tophat - smoothing
-    epsilon: Refinable = refinable(value=0.1, refine=False, bounds=[0, 1])
+    epsilon: Parameter = Parameter(value=0.1, refine=False, bounds=[0, 1])
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return smooth_tophat(
@@ -717,7 +717,7 @@ PeakType = Annotated[Peak, ComponentOf(Peak)]
 class PeakProfile(RefinementBaseModel):
     """A profile made of a sum of peaks plus a background"""
 
-    phase_scale: Refinable = refinable(value=1e-5, bounds=[0, np.inf])
+    phase_scale: Parameter = Parameter(value=1e-5, bounds=[0, np.inf])
     x: SerialisableNDArray
     peaks: list[PeakType]
     background: np.ndarray | int | float | Background = 0.0
@@ -741,7 +741,9 @@ class PeakProfile(RefinementBaseModel):
 
 
 if __name__ == "__main__":
-    gauss = PseudoVoigtPeak(amplitude=1, centre=1, fwhm=1)
+    gauss = PseudoVoigtPeak(
+        amplitude=Parameter(1), centre=Parameter(1), fwhm=Parameter(1)
+    )
 
     print(gauss)
 

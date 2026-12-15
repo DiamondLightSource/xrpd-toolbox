@@ -18,7 +18,9 @@ CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 def make_model(**kwargs) -> ReitveldRefinement:
     x = np.linspace(10, 50, 8001)
     y = 100 + 0.5 * x
-    data = ScatteringData(title="test", x=x, y=y, x_unit="tth", wavelength=0.8)
+    data = ScatteringData(
+        title="test", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8, refine=False)
+    )
     return ReitveldRefinement(
         data=data,
         phases=Phases.from_cif(CIF_DIR / "Si.cif"),
@@ -42,7 +44,8 @@ def test_default_refines_s_l_only():
 def test_h_l_is_constrained_to_s_l_times_the_ratio():
     model = make_model()
     irf = fcj(model)
-    irf.s_l, irf.h_l = 0.02, 0.004
+    irf.s_l.set_value(0.02)
+    irf.h_l.set_value(0.004)
     model.refine_axial_heights()
 
     assert isinstance(irf.h_l, Parameter) and irf.h_l.is_constrained
@@ -68,7 +71,8 @@ def test_heights_are_ordered_and_start_away_from_equal():
     for s_l, h_l in [(0.004, 0.02), (0.005, 0.005)]:
         model = make_model()
         irf = fcj(model)
-        irf.s_l, irf.h_l = s_l, h_l
+        irf.s_l.set_value(s_l)
+        irf.h_l.set_value(h_l)
         model.refine_axial_heights()
 
         assert float(irf.h_l) <= float(irf.s_l)
@@ -97,14 +101,16 @@ def test_constraint_is_saved_and_loaded(tmp_path):
 def test_recovers_both_heights():
     truth = make_model()
     irf = fcj(truth)
-    irf.s_l, irf.h_l = 0.015, 0.004
+    irf.s_l.set_value(0.015)
+    irf.h_l.set_value(0.004)
     pattern = np.asarray(truth.calculate_profile())
 
     model = make_model()
     model.data.y = pattern
     model.data.e = np.sqrt(np.maximum(pattern, 1))
     fit = fcj(model)
-    fit.s_l, fit.h_l = 0.01, 0.01
+    fit.s_l.set_value(0.01)
+    fit.h_l.set_value(0.01)
     model.refine_axial_heights()
     assert fit.h_l_ratio is not None
     model.refine_only(fit.s_l, fit.h_l_ratio)

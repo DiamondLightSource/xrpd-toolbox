@@ -72,7 +72,7 @@ def xrpd_toolbox_refinement(
         background=ChebyshevBackground.estimate(data.x, data.y, degree=12),
         phases=Phases.from_cif(REPO / "cifs" / "Si.cif"),
         irf=irf,
-        corrections=[Polarisation(fraction=1.0)],
+        corrections=[Polarisation(fraction=Parameter(1.0, refine=False))],
     )
     silicon = model.phases[0].structure
     model.fix_parameters(silicon.lattice.a)

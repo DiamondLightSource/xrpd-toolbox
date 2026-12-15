@@ -1,40 +1,17 @@
 from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, Annotated, Any, Self, SupportsIndex, cast
+from typing import Any, Self, SupportsIndex
 
 import numpy as np
-from pydantic import BeforeValidator, GetCoreSchemaHandler, PrivateAttr, model_validator
+from pydantic import GetCoreSchemaHandler, PrivateAttr, model_validator
 from pydantic_core import core_schema
 
 from xrpd_toolbox.core import (
     Expression,
     Parameter,
     ParameterArray,
-    Refinable,
-    RefinableAttribute,
     XRPDBaseModel,
-    refinable,
 )
 from xrpd_toolbox.fit_engine.structure_factor import SYMMETRIC_INDICES
-
-
-def _fixed_parameters(value: Any) -> Any:
-    """Numbers (eg. from a cif) become fixed Parameters; None, a
-    ParameterArray or a saved one is left for pydantic to validate"""
-    if value is None or isinstance(value, ParameterArray | dict):
-        return value
-    return ParameterArray.from_array(
-        np.asarray(value, dtype=float).reshape(-1), refine=False
-    )
-
-
-if TYPE_CHECKING:
-    OptionalParameters = RefinableAttribute[
-        ParameterArray | None, ParameterArray | np.ndarray | Sequence[float] | None
-    ]
-else:
-    OptionalParameters = Annotated[
-        ParameterArray | None, BeforeValidator(_fixed_parameters)
-    ]
 
 
 def linear_constraints(
@@ -73,7 +50,7 @@ def constrain(
         link = Expression("+", terms[0])
         for term in terms[1:]:
             link = link + term
-        parameter.link(link)
+        parameter.set_value(link)
 
 
 class Atom(XRPDBaseModel):
@@ -86,16 +63,16 @@ class Atom(XRPDBaseModel):
     label: str  # eg. Si1
     element: str  # eg. Si
     # fractional coordinates
-    x: Refinable = refinable(0.0, refine=False)
-    y: Refinable = refinable(0.0, refine=False)
-    z: Refinable = refinable(0.0, refine=False)
+    x: Parameter = Parameter(0.0, refine=False)
+    y: Parameter = Parameter(0.0, refine=False)
+    z: Parameter = Parameter(0.0, refine=False)
     # isotropic displacement (Debye-Waller) parameter, in Angstrom^2
-    b_iso: Refinable = refinable(0.5, refine=False, bounds=[0, np.inf])
-    occupancy: Refinable = refinable(1.0, refine=False, bounds=[0, 1])
+    b_iso: Parameter = Parameter(0.5, refine=False, bounds=[0, np.inf])
+    occupancy: Parameter = Parameter(1.0, refine=False, bounds=[0, 1])
     # anisotropic displacement U11, U22, U33, U12, U13, U23 (cif convention),
     # in Angstrom^2, in addition to b_iso (so set b_iso to 0 with U). None:
     # isotropic only
-    u_aniso: OptionalParameters = cast("OptionalParameters", None)
+    u_aniso: ParameterArray | None = None
 
     # the site symmetry's projector for U (see constrain_special_positions),
     # set by the Structure; None until then
