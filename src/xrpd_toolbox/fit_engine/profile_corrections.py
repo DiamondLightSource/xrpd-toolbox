@@ -89,6 +89,11 @@ class Polarisation(ProfileCorrection):
         return peak_intensities * polarisation_factor(theta, float(self.fraction))
 
 
+UnpolarisedXrays = Polarisation(
+    fraction=Parameter(value=0.5, refine=False, bounds=[0, 1])
+)
+
+
 class CapillaryAbsorption(ProfileCorrection):
     """Absorption by a cylindrical (capillary) sample, mu * R (linear
     absorption coefficient times radius; see capillary_absorption). The

@@ -18,6 +18,7 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     SampleDisplacement,
     SurfaceRoughness,
     SystematicShifts,
+    UnpolarisedXrays,
 )
 from xrpd_toolbox.utils.unit_conversion import beam_energy_to_wavelength
 
@@ -142,7 +143,7 @@ def refine_gdohco3() -> PatternRefinement:
         irf=irf,
         corrections=[
             # an unpolarised laboratory beam (no monochromator)
-            Polarisation(fraction=Parameter(0.5, refine=False, bounds=[0, 1])),
+            UnpolarisedXrays,
             # flat plate aberrations: displacement and transparency
             SystematicShifts(),
             SurfaceRoughness(),
