@@ -416,7 +416,7 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
         """Positions (in data x units) to mark as peak ticks on refinement plots.
 
         Valid after calculate_profile has been called. None means no markers;
-        override in subclasses that have peaks (eg. ReitveldRefinement)."""
+        override in subclasses that have peaks (eg. PatternRefinement)."""
         return None
 
     def plot(self, block: bool = True) -> None:

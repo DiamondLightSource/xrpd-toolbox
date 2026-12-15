@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from xrpd_toolbox.core import DataType, Parameter, ScatteringData
-from xrpd_toolbox.fit_engine.crystal_structure import Phases
 from xrpd_toolbox.fit_engine.intensity_corrections import (
     capillary_absorption,
     lorentz_factor,
@@ -12,6 +11,8 @@ from xrpd_toolbox.fit_engine.intensity_corrections import (
     polarisation_factor,
     surface_roughness,
 )
+from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
+from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile_corrections import (
     CapillaryAbsorption,
     MarchDollase,
@@ -21,7 +22,6 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     SampleDisplacement,
     SurfaceRoughness,
 )
-from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
 
 SI = Path(__file__).resolve().parents[1] / "cifs" / "Si.cif"
 THETA = np.radians(np.array([5.0, 20.0, 45.0, 60.0]))
@@ -71,7 +71,7 @@ def test_surface_roughness():
 
 
 def test_surface_roughness_starts_smooth_and_corrects_the_intensities():
-    def intensities(model: ReitveldRefinement) -> np.ndarray:
+    def intensities(model: PatternRefinement) -> np.ndarray:
         model.calculate_profile()
         assert model.profile is not None
         return model.profile.phases[0].peak_intensities
@@ -89,7 +89,7 @@ def test_surface_roughness_starts_smooth_and_corrects_the_intensities():
     )
 
 
-def make_model(data_type: DataType = "xray", **kwargs) -> ReitveldRefinement:
+def make_model(data_type: DataType = "xray", **kwargs) -> PatternRefinement:
     x = np.linspace(10, 80, 7001)
     data = ScatteringData(
         title="test",
@@ -99,7 +99,7 @@ def make_model(data_type: DataType = "xray", **kwargs) -> ReitveldRefinement:
         wavelength=Parameter(0.8, refine=False),
         data_type=data_type,
     )
-    return ReitveldRefinement(data=data, phases=Phases.from_cif(SI), **kwargs)
+    return PatternRefinement(data=data, phases=Phases.from_cif(SI), **kwargs)
 
 
 def test_x_rays_are_corrected_for_polarisation_by_default_and_neutrons_are_not():
@@ -200,7 +200,7 @@ def test_new_parameters_are_fixed_by_default_and_can_be_refined():
     model.refine_parameters(
         polarisation.fraction,
         absorption.mu_r,
-        model.phases[0].structure.atoms[0].b_iso,
+        model.phase_as(0, RietveldPhase).structure.atoms[0].b_iso,
     )
 
     assert set(names) <= set(model.get_refinement_parameters())
@@ -208,14 +208,19 @@ def test_new_parameters_are_fixed_by_default_and_can_be_refined():
 
 def test_b_iso_is_a_non_negative_parameter_that_survives_save_and_load(tmp_path):
     model = make_model()
-    b_iso = model.phases[0].structure.atoms[0].b_iso
+    b_iso = model.phase_as(0, RietveldPhase).structure.atoms[0].b_iso
     assert b_iso.bounds == [0, np.inf]
     b_iso.value = 0.47
     b_iso.refine = True
 
     saved = tmp_path / "model.yaml"
     model.save(saved)
-    reloaded = ReitveldRefinement.load(saved).phases[0].structure.atoms[0].b_iso
+    reloaded = (
+        PatternRefinement.load(saved)
+        .phase_as(0, RietveldPhase)
+        .structure.atoms[0]
+        .b_iso
+    )
 
     assert reloaded.value == pytest.approx(0.47)
     assert reloaded.refine is True
@@ -224,11 +229,15 @@ def test_b_iso_is_a_non_negative_parameter_that_survives_save_and_load(tmp_path)
 def test_b_iso_lowers_high_angle_intensities():
     model = make_model()
     model.calculate_profile()
-    atoms = model.phases[0].structure.atoms
+    atoms = model.phase_as(0, RietveldPhase).structure.atoms
 
     def intensities(b):
         atoms[0].b_iso.value = b
-        return model.phases[0].structure.calculate_reflections(0.8).intensities
+        return (
+            model.phase_as(0, RietveldPhase)
+            .structure.calculate_reflections(0.8)
+            .intensities
+        )
 
     ratio = intensities(1.0) / intensities(0.0)
     assert np.all(np.diff(ratio) < 0)  # Debye-Waller: exp(-B s^2)
@@ -250,7 +259,7 @@ def test_corrections_save_and_load_as_their_own_classes(tmp_path, extension):
 
     saved = tmp_path / f"model{extension}"
     model.save(saved)
-    reloaded = ReitveldRefinement.load(saved)
+    reloaded = PatternRefinement.load(saved)
 
     assert [type(c) for c in reloaded.corrections] == [
         Polarisation,
@@ -270,7 +279,7 @@ def test_get_correction_raises_if_there_is_none():
 # preferred orientation
 
 
-def peak_intensities(model: ReitveldRefinement) -> np.ndarray:
+def peak_intensities(model: PatternRefinement) -> np.ndarray:
     model.calculate_profile()
     assert model.profile is not None
     return model.profile.phases[0].peak_intensities
@@ -328,6 +337,6 @@ def test_preferred_orientation_is_saved_and_loaded(tmp_path, extension):
     model.phases[0].corrections.append(MarchDollase(r=Parameter(0.8), axis=(1, 1, 0)))
     saved = tmp_path / f"model{extension}"
     model.save(saved)
-    texture = ReitveldRefinement.load(saved).phases[0].corrections[0]
+    texture = PatternRefinement.load(saved).phases[0].corrections[0]
     assert isinstance(texture, MarchDollase)
     assert texture.axis == (1, 1, 0) and float(texture.r) == 0.8

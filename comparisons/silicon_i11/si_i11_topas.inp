@@ -1,5 +1,5 @@
-' The xrpd-toolbox silicon refinement (src/xrpd_toolbox/fit_engine/rietveld.py,
-' __main__) in TOPAS: same data, range, model and refinement stages.
+' The xrpd-toolbox silicon refinement (src/xrpd_toolbox/fit_engine/examples.py,
+' refine_silicon) in TOPAS: same data, range, model and refinement stages.
 '
 ' Copy 1410696_summed_mythen3.xye and Si_origin2.cif's values (below) next to
 ' this file. Refine in three stages, as xrpd-toolbox does (all at once from

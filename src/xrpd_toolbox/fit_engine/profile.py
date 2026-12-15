@@ -2,7 +2,7 @@
 calculated from: each phase's reflections (hkl, positions, intensities,
 widths) and pattern, and the background.
 
-ReitveldRefinement.calculate_profile builds a Profile, ProfileCorrections
+PatternRefinement.calculate_profile builds a Profile, ProfileCorrections
 then modify it (eg. intensities, positions), and finally the peaks are
 calculated from the corrected reflections.
 """
@@ -90,7 +90,7 @@ class PhaseProfile(XRPDBaseModel):
 
 
 class Profile(XRPDBaseModel):
-    """The calculated pattern: what ReitveldRefinement.calculate_profile
+    """The calculated pattern: what PatternRefinement.calculate_profile
     produced, and everything it was calculated from.
 
     intensity (the calculated y at each x) is background + every phase's

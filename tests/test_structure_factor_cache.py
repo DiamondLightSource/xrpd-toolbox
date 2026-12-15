@@ -9,9 +9,10 @@ import pytest
 import xrpd_toolbox.fit_engine.crystal_structure as crystal_structure
 from xrpd_toolbox.core import Parameter, ScatteringData
 from xrpd_toolbox.fit_engine.background import LinearInterpolationBackground
-from xrpd_toolbox.fit_engine.crystal_structure import Phases, Structure
+from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.fit_engine.lattice import LatticeParameter
-from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
+from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
+from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
 
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
@@ -88,10 +89,10 @@ def test_changing_the_structure_is_never_hidden_by_the_cache(change):
     )
 
 
-def refined_silicon() -> ReitveldRefinement:
+def refined_silicon() -> PatternRefinement:
     x = np.linspace(10, 60, 3001)
     y = 100 + 0.5 * x
-    model = ReitveldRefinement(
+    model = PatternRefinement(
         data=ScatteringData(
             title="t", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8, refine=False)
         ),
@@ -100,14 +101,17 @@ def refined_silicon() -> ReitveldRefinement:
     )
     # data from a slightly different structure, then refine the parameters
     # that change F (B_iso, the lattice) with ones that don't
-    b_iso = model.phases[0].structure.atoms[0].b_iso
+    b_iso = model.phase_as(0, RietveldPhase).structure.atoms[0].b_iso
     b_iso.value = 0.8
     model.data.y = np.asarray(model.calculate_profile()) + 0
     b_iso.value = 0.4
 
-    structure = model.phases[0].structure
+    structure = model.phase_as(0, RietveldPhase).structure
     model.refine_only(
-        structure.lattice.a, model.phases[0].scale, model.zero_offset, b_iso
+        structure.lattice.a,
+        model.phase_as(0, RietveldPhase).scale,
+        model.zero_offset,
+        b_iso,
     )
     model.refine_model(verbose=False, max_nfev=30)
     return model
@@ -122,9 +126,9 @@ def test_a_refinement_is_identical_with_and_without_reuse(request):
         cached.get_refinement_parameters() == recalculated.get_refinement_parameters()
     )
     assert np.array_equal(cached.calculate_profile(), recalculated.calculate_profile())
-    assert cached.phases[0].structure.atoms[0].b_iso.value == pytest.approx(
-        0.8, rel=1e-3
-    )
+    assert cached.phase_as(0, RietveldPhase).structure.atoms[
+        0
+    ].b_iso.value == pytest.approx(0.8, rel=1e-3)
 
 
 # the reflection list (positions, hkl, merging into peaks) and the expanded

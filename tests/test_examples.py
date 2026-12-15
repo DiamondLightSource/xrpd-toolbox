@@ -1,9 +1,9 @@
-"""The worked examples in xrpd_toolbox.fit_engine.rietveld, refined in full:
+"""The worked examples in xrpd_toolbox.fit_engine.examples, refined in full:
 each must still reach a good fit. (Slower than the other tests, ~30-50 s each)"""
 
 import pytest
 
-from xrpd_toolbox.fit_engine.rietveld import refine_GdOHCO3, refine_silicon
+from xrpd_toolbox.fit_engine.examples import refine_GdOHCO3, refine_silicon
 
 
 def test_silicon_refines():

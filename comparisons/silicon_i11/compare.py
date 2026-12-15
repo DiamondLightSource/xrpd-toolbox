@@ -29,14 +29,14 @@ import numpy as np
 
 from xrpd_toolbox.core import Parameter, ScatteringData
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
-from xrpd_toolbox.fit_engine.crystal_structure import Phases
+from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import FCJPseudoVoigt
+from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile_corrections import (
     CapillaryAbsorption,
     Polarisation,
     SampleDisplacement,
 )
-from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
 from xrpd_toolbox.utils.unit_conversion import beam_energy_to_wavelength
 
 HERE = Path(__file__).resolve().parent
@@ -48,7 +48,7 @@ EIGHT_LN2 = 8 * math.log(2)
 
 def xrpd_toolbox_refinement(
     xye: Path, as_gsas2: bool = False, ftol: float | None = None
-) -> tuple[ReitveldRefinement, dict]:
+) -> tuple[PatternRefinement, dict]:
     """The refined model, and the time (seconds) and solver steps the three
     refinement stages took.
 
@@ -67,14 +67,14 @@ def xrpd_toolbox_refinement(
     ).trim_data(x_min=TWO_THETA_MIN, x_max=TWO_THETA_MAX)
 
     irf = FCJPseudoVoigt()
-    model = ReitveldRefinement(
+    model = PatternRefinement(
         data=data,
         background=ChebyshevBackground.estimate(data.x, data.y, degree=12),
         phases=Phases.from_cif(REPO / "cifs" / "Si.cif"),
         irf=irf,
         corrections=[Polarisation(fraction=Parameter(1.0, refine=False))],
     )
-    silicon = model.phases[0].structure
+    silicon = model.phase_as(0, RietveldPhase).structure
     model.fix_parameters(silicon.lattice.a)
     if as_gsas2:
         irf.h_l = Parameter(expr="irf.s_l")
@@ -104,7 +104,7 @@ def xrpd_toolbox_refinement(
 
 
 # everything in xrpd-toolbox units: degrees, FWHM^2 in deg^2, B in A^2
-def ours(model: ReitveldRefinement, timing: dict) -> dict:
+def ours(model: PatternRefinement, timing: dict) -> dict:
     irf = model.irf_as(FCJPseudoVoigt)
     displacement = model.get_correction(SampleDisplacement)
     x = model.data.x
@@ -116,7 +116,7 @@ def ours(model: ReitveldRefinement, timing: dict) -> dict:
         "zero": float(model.zero_offset),
         "perpendicular": float(displacement.perpendicular),
         "parallel": float(displacement.parallel),
-        "B_iso": float(model.phases[0].structure.atoms[0].b_iso),
+        "B_iso": float(model.phase_as(0, RietveldPhase).structure.atoms[0].b_iso),
         "u": float(irf.u),
         "v": float(irf.v),
         "w": float(irf.w),
@@ -301,7 +301,7 @@ def main(xye: Path) -> None:
         row(f"  {key}", [results[n][key] for n in names], spec)
 
     # the Si peaks in range, from xrpd-toolbox's reflections
-    reflections = model.phases[0].structure.calculate_reflections(
+    reflections = model.phase_as(0, RietveldPhase).structure.calculate_reflections(
         float(model.data.wavelength)  # type: ignore[arg-type]
     )
     bragg = reflections.two_theta

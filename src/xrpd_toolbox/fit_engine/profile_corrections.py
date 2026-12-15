@@ -2,8 +2,8 @@
 than the crystal structure, eg. polarisation, absorption and sample
 displacement.
 
-Each is a ProfileCorrection, held in ReitveldRefinement.corrections (for
-every phase) or a Phase's corrections (for that phase only, eg. its
+Each is a ProfileCorrection, held in PatternRefinement.corrections (for
+every phase) or a phase's corrections (for that phase only, eg. its
 crystallite size). calculate_profile builds a Profile of every phase's
 reflections, then calls each correction's apply(profile) in turn (a phase's
 own see a Profile of only that phase), and then calculates the peaks from the
@@ -208,7 +208,7 @@ class PreferredOrientation(ProfileCorrection):
     equivalent reflections, alpha being the angle between a reflection's
     scattering vector and the axis.
 
-    Subclasses implement factor. Best given to the textured Phase's
+    Subclasses implement factor. Best given to the textured phase's
     corrections: the axis is in that phase's reciprocal lattice."""
 
     axis: tuple[int, int, int] = (0, 0, 1)

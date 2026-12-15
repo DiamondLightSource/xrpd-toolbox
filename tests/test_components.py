@@ -18,19 +18,19 @@ from xrpd_toolbox.fit_engine.background import (
     ChebyshevBackground,
     LinearInterpolationBackground,
 )
-from xrpd_toolbox.fit_engine.crystal_structure import Phases
+from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ, FCJPseudoVoigt
 from xrpd_toolbox.fit_engine.peaks import Peak, peak_factory
+from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile_corrections import (
     Polarisation,
     ProfileCorrection,
 )
-from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
 
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
 
-def make_model(**kwargs) -> ReitveldRefinement:
+def make_model(**kwargs) -> PatternRefinement:
     x = np.linspace(10, 60, 2001)
     y = 100 + 0.5 * x
     data = ScatteringData(
@@ -39,7 +39,7 @@ def make_model(**kwargs) -> ReitveldRefinement:
     kwargs.setdefault(
         "background", LinearInterpolationBackground.estimate(x, y, points=4)
     )
-    return ReitveldRefinement(
+    return PatternRefinement(
         data=data, phases=Phases.from_cif(CIF_DIR / "Si.cif"), **kwargs
     )
 
@@ -101,7 +101,7 @@ def test_typed_component_access():
 def test_refine_only_with_the_models_own_objects():
     irf = FCJPseudoVoigt()
     model = make_model(irf=irf)
-    silicon = model.phases[0].structure
+    silicon = model.phase_as(0, RietveldPhase).structure
 
     model.refine_only(irf.u, irf.w, model.phases.scales, silicon.atoms[0].b_iso)
 
@@ -147,7 +147,7 @@ def test_your_own_correction_is_refined_saved_and_loaded(tmp_path):
     roughness.p.value = 0.3
     saved = tmp_path / "model.json"
     model.save(saved)
-    loaded = ReitveldRefinement.load(saved)
+    loaded = PatternRefinement.load(saved)
 
     assert isinstance(loaded.corrections[1], MyRoughness)
     assert loaded.corrections[1].p.value == 0.3
@@ -162,7 +162,7 @@ def test_a_subclass_of_a_built_in_is_saved_as_itself(tmp_path):
 
     saved = tmp_path / "model.toml"
     model.save(saved)
-    loaded = ReitveldRefinement.load(saved)
+    loaded = PatternRefinement.load(saved)
     assert type(loaded.irf) is WideFCJ
     assert loaded.irf_as(WideFCJ).scale_widths.value == 2.0
 
@@ -174,7 +174,7 @@ def test_built_in_components_load_from_their_saved_type_names():
     assert dumped["corrections"][0]["correction_type"] == "polarisation"
     assert dumped["background"]["background_type"] == "LinearInterpolationBackground"
 
-    loaded = ReitveldRefinement.model_validate(dumped)
+    loaded = PatternRefinement.model_validate(dumped)
     assert type(loaded.irf) is FCJPseudoVoigt
 
 
@@ -182,7 +182,7 @@ def test_an_unknown_type_name_says_how_to_fix_it():
     dumped = make_model().model_dump()
     dumped["irf"]["irf_type"] = "NotAnIRF"
     with pytest.raises(ValueError, match="import the module that defines it"):
-        ReitveldRefinement.model_validate(dumped)
+        PatternRefinement.model_validate(dumped)
 
 
 def test_two_classes_cannot_share_a_type_name():

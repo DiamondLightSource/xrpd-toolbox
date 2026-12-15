@@ -547,7 +547,7 @@ class FCJPseudoVoigt(ThompsonCoxHastingsWidths):
     s_l: Parameter = Parameter(value=0.005, bounds=[0, np.inf])
     h_l: Parameter = Parameter(value=0.005, refine=False, bounds=[0, np.inf])
     # h_l / s_l, in [0, 1], when both heights are refined: unused (None) unless
-    # ReitveldRefinement.refine_axial_heights constrains h_l = s_l * h_l_ratio.
+    # PatternRefinement.refine_axial_heights constrains h_l = s_l * h_l_ratio.
     # The profile is the same with s_l and h_l swapped, so the data cannot say
     # which height is which; keeping h_l <= s_l stops the refinement wandering
     # between the two equivalent solutions

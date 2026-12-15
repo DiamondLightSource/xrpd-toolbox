@@ -5,25 +5,25 @@ import pytest
 
 from xrpd_toolbox.core import Parameter, ScatteringData
 from xrpd_toolbox.fit_engine.background import LinearInterpolationBackground
-from xrpd_toolbox.fit_engine.crystal_structure import Phases
+from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
+from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile import Profile
 from xrpd_toolbox.fit_engine.profile_corrections import (
     Polarisation,
     ProfileCorrection,
     SampleDisplacement,
 )
-from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
 
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
 
-def make_model(**kwargs) -> ReitveldRefinement:
+def make_model(**kwargs) -> PatternRefinement:
     x = np.linspace(10, 80, 7001)
     y = 100 + 0.5 * x
     data = ScatteringData(
         title="test", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8, refine=False)
     )
-    return ReitveldRefinement(
+    return PatternRefinement(
         data=data,
         phases=Phases.from_cif(CIF_DIR / "Si.cif", CIF_DIR / "CeO2.cif"),
         background=LinearInterpolationBackground.estimate(x, y, points=4),
@@ -76,7 +76,9 @@ def test_each_phase_pattern_has_its_scale():
     assert model.profile is not None
     si_pattern = model.profile.phases[0].pattern_intensity.copy()
 
-    model.phases[0].scale.set_value(2 * float(model.phases[0].scale))
+    model.phase_as(0, RietveldPhase).scale.set_value(
+        2 * float(model.phase_as(0, RietveldPhase).scale)
+    )
     model.calculate_profile()
     np.testing.assert_allclose(
         model.profile.phases[0].pattern_intensity, 2 * si_pattern
@@ -151,7 +153,7 @@ def test_a_phase_correction_applies_to_that_phase_only(tmp_path, extension):
     assert "phases[1].corrections[0].parallel" in model.free_parameters()
     saved = tmp_path / f"model{extension}"
     model.save(saved)
-    reloaded = ReitveldRefinement.load(saved)
+    reloaded = PatternRefinement.load(saved)
     assert isinstance(reloaded.phases[1].corrections[0], SampleDisplacement)
     np.testing.assert_allclose(reloaded.calculate_profile(), model.profile.intensity)
 
@@ -163,7 +165,7 @@ def test_the_profile_is_saved_and_loaded_with_the_refinement(tmp_path, extension
 
     saved = tmp_path / f"model{extension}"
     model.save(saved)
-    reloaded = ReitveldRefinement.load(saved).profile
+    reloaded = PatternRefinement.load(saved).profile
 
     assert reloaded is not None
     np.testing.assert_allclose(reloaded.intensity, y_calc)
@@ -248,10 +250,10 @@ def test_intensity_is_multiplicity_times_f_squared_with_the_lorentz_factor():
     model.calculate_profile()
     assert model.profile is not None
     phase_profile = model.profile.phases[0]
-    structure = model.phases[0].structure
+    structure = model.phase_as(0, RietveldPhase).structure
 
     expected = (
-        float(model.phases[0].scale)
+        float(model.phase_as(0, RietveldPhase).scale)
         * phase_profile.multiplicities
         * phase_profile.structure_factors**2
         / structure.volume**2
@@ -288,7 +290,7 @@ def test_refine_can_leave_the_final_plot_open_without_blocking(monkeypatch, bloc
 
     model = make_model()
     model.refine_none()
-    model.refine_parameters(model.phases[0].scale)
+    model.refine_parameters(model.phase_as(0, RietveldPhase).scale)
 
     model.refine_model(plot=True, block=block, verbose=False, max_nfev=5)
 

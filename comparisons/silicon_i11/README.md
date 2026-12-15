@@ -1,7 +1,7 @@
 # Silicon (I11, MYTHEN): xrpd-toolbox vs GSAS-II vs TOPAS
 
 The same Rietveld refinement in three programs: the silicon example in
-`src/xrpd_toolbox/fit_engine/rietveld.py` (`__main__`).
+`src/xrpd_toolbox/fit_engine/examples.py` (`refine_silicon`).
 
 - **Data:** `tests/data/i11/1410696_summed_mythen3.xye`, 5.0–74.82° 2θ (17,451 points). It is weighted by 1/σ² from the file's esds.
 - **Model:**
@@ -68,7 +68,7 @@ GSAS-II 2.0.0, built from source (Python 3.11, aarch64 Linux in Docker).
 
 `compare.py` runs xrpd-toolbox three ways:
 
-- **as-is:** as in `rietveld.py`'s example.
+- **as-is:** as in `examples.py`'s `refine_silicon`.
 - **S=H:** the closest equivalent of the GSAS-II refinement. It constrains H/L = S/L, as GSAS-II's single SH/L parameter does, and leaves out the absorption correction. The stages and the 24 refined parameters are then the same as GSAS-II's.
 - **S=H ftol 1e-3:** the same, but stopping when χ² changes by less than 0.1%. That is GSAS-II's convergence test; scipy's default is 10⁻⁸.
 

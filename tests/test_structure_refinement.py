@@ -10,14 +10,15 @@ import pytest
 from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
 from xrpd_toolbox.fit_engine.atom import Atom, Atoms
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
-from xrpd_toolbox.fit_engine.crystal_structure import Phases, Structure
+from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.fit_engine.lattice import CubicLattice, LatticeParameter
+from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
+from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile_corrections import (
     Microstructure,
     SystematicShifts,
 )
-from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
 from xrpd_toolbox.utils.cif_reader import read_b_iso
 
 CIF_DIR = Path(__file__).parent.parent / "cifs"
@@ -183,13 +184,13 @@ def test_u_follows_the_site_symmetry():
     np.testing.assert_allclose(u.value, [0.05, 0.05, 0.05, 0, 0, 0], atol=1e-12)
 
 
-def rietveld(*corrections) -> ReitveldRefinement:
+def rietveld(*corrections) -> PatternRefinement:
     x = np.linspace(10, 60, 2001)
     y = 100 + 0.5 * x
     data = ScatteringData(
         title="test", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8)
     )
-    return ReitveldRefinement(
+    return PatternRefinement(
         data=data,
         phases=Phases.from_cif(CIF_DIR / "Lab6.cif"),
         background=ChebyshevBackground.estimate(x, y, degree=3),
@@ -249,7 +250,7 @@ def test_microstructure_size_is_scherrer():
 def peak_scale() -> float:
     """a phase scale giving peaks ~1000 over the background of 100"""
     plain = rietveld()
-    plain.phases[0].scale.value = 1.0
+    plain.phase_as(0, RietveldPhase).scale.value = 1.0
     peaks = plain.calculate_profile() - plain.background.calculate(plain.data.x)
     return 1000 / peaks.max()
 
@@ -258,11 +259,11 @@ def test_a_free_coordinate_refines():
     """LaB6: B at x, 1/2, 1/2. The constrained coordinates stay put"""
     scale = peak_scale()
     truth = rietveld()
-    truth.phases[0].scale.value = scale
+    truth.phase_as(0, RietveldPhase).scale.value = scale
     model = rietveld()
-    model.phases[0].scale.value = scale
+    model.phase_as(0, RietveldPhase).scale.value = scale
     model.data.y = truth.calculate_profile()
-    boron = model.phases[0].structure.atoms[1]
+    boron = model.phase_as(0, RietveldPhase).structure.atoms[1]
     boron.x.value = 0.21
     model.refine_none()
     for parameter in xyz(boron):
@@ -280,14 +281,14 @@ def test_microstructure_size_refines(size):
             strain=Parameter(1e-4, refine=False, bounds=[0, np.inf]),
         )
     )
-    truth.phases[0].scale.value = scale
+    truth.phase_as(0, RietveldPhase).scale.value = scale
     model = rietveld(
         Microstructure(
             size=Parameter(200, refine=False, bounds=[1, np.inf]),
             strain=Parameter(1e-4, refine=False, bounds=[0, np.inf]),
         )
     )
-    model.phases[0].scale.value = scale
+    model.phase_as(0, RietveldPhase).scale.value = scale
     model.data.y = truth.calculate_profile()
     model.refine_none()
     correction = model.corrections[0]

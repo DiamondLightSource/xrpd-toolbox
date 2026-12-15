@@ -1,5 +1,5 @@
-"""The xrpd-toolbox silicon refinement (src/xrpd_toolbox/fit_engine/rietveld.py,
-__main__) repeated in GSAS-II, with the same data, range, model and stages.
+"""The xrpd-toolbox silicon refinement (src/xrpd_toolbox/fit_engine/examples.py,
+refine_silicon) repeated in GSAS-II, with the same data, range, model and stages.
 
 Run with GSAS-II's Python (GSAS-II is not a dependency of xrpd-toolbox):
 

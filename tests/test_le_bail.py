@@ -1,0 +1,186 @@
+"""HklPhase: reflections from the space group and cell alone, with their
+intensities extracted from the data (Le Bail) or refined (Pawley), alone or
+with RietveldPhases"""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from xrpd_toolbox.core import Parameter, ScatteringData
+from xrpd_toolbox.fit_engine.background import ConstantBackground
+from xrpd_toolbox.fit_engine.lattice import (
+    CubicLattice,
+    LatticeParameter,
+    OrthorhombicLattice,
+)
+from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
+from xrpd_toolbox.fit_engine.phases import INDEX_MARGIN, HklPhase, Phases, RietveldPhase
+from xrpd_toolbox.fit_engine.profile_corrections import Polarisation
+
+CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
+X = np.linspace(10, 80, 3501)
+
+
+def data(y: np.ndarray) -> ScatteringData:
+    return ScatteringData(title="t", x=X, y=y, wavelength=Parameter(0.8, refine=False))
+
+
+def rietveld_pattern(*cifs: str) -> PatternRefinement:
+    """Calculated from the structures, on a background of 100"""
+    model = PatternRefinement(
+        data=data(np.ones_like(X)),
+        phases=Phases.from_cif(*(CIF_DIR / cif for cif in cifs or ["CeO2.cif"])),
+        background=ConstantBackground(value=Parameter(100)),
+    )
+    for scale in model.phases.scales:
+        scale.value = 1e-3
+    model.calculate_profile()
+    return model
+
+
+def hkl_model(y: np.ndarray, *phases, **kwargs) -> PatternRefinement:
+    return PatternRefinement(
+        data=data(y),
+        phases=Phases(phases or [HklPhase.from_cif(CIF_DIR / "CeO2.cif")]),
+        background=ConstantBackground(value=Parameter(100)),
+        **kwargs,
+    )
+
+
+def indexed(profile) -> np.ndarray:
+    """The truth's peaks that an HklPhase indexes"""
+    two_theta = profile.bragg_two_theta
+    return (two_theta >= X.min() - INDEX_MARGIN) & (two_theta <= X.max() + INDEX_MARGIN)
+
+
+def test_a_phase_from_its_cell_has_the_space_groups_lattice():
+    phase = HklPhase.from_cell("P 21 21 21", 7.03, 4.86, 8.47)
+    assert phase.spacegroup == "P212121"
+    assert isinstance(phase.lattice, OrthorhombicLattice)
+    assert phase.lattice.cell() == pytest.approx((7.03, 4.86, 8.47, 90, 90, 90))
+
+    cubic = HklPhase.from_cell("Fd-3m", 5.43)
+    assert isinstance(cubic.lattice, CubicLattice)
+
+
+def test_systematic_absences_come_from_the_space_group():
+    """Fd-3m: F centring and the d glide forbid 100, 200 and 420. 222 is
+    allowed by the space group (only Si's site makes it ~0), so it stays"""
+    _, peaks = HklPhase.from_cell("Fd-3m", 5.43).geometry(wavelength=1.0)
+    assert {"1 1 1", "2 2 0", "3 1 1", "2 2 2", "4 0 0"} <= set(peaks)
+    assert not {"1 0 0", "2 0 0", "4 2 0"} & set(peaks)
+
+
+def test_only_the_peaks_near_the_data_are_indexed():
+    model = hkl_model(rietveld_pattern().calculate_profile())
+    phase = model.phase_as(0, HklPhase)
+    assert model.profile is not None
+    two_theta = model.profile.phases[0].bragg_two_theta
+    assert len(phase.peaks) == len(two_theta) > 10
+    assert two_theta.min() >= X.min() - INDEX_MARGIN
+    assert two_theta.max() <= X.max() + INDEX_MARGIN
+
+
+@pytest.mark.parametrize("method", ["le_bail", "pawley"])
+def test_fits_a_calculated_pattern(method):
+    truth = rietveld_pattern()
+    phase = HklPhase.from_cif(CIF_DIR / "CeO2.cif", method=method)
+    model = hkl_model(truth.calculate_profile(), phase)
+    a = float(phase.lattice.cell()[0])
+    phase.lattice.a = LatticeParameter(a + 0.003)
+    model.refine_only(phase.lattice)
+    if method == "pawley":
+        assert phase.intensities is not None
+        model.refine_parameters(phase.intensities)
+
+    model.refine_model(verbose=False)
+
+    assert float(phase.lattice.cell()[0]) == pytest.approx(a, abs=1e-6)
+    assert model.rwp < 0.01
+    # each intensity is the one the pattern was calculated with
+    assert model.profile is not None and truth.profile is not None
+    found, calculated = model.profile.phases[0], truth.profile.phases[0]
+    keep = indexed(calculated)
+    inside = (found.peak_positions > 12) & (found.peak_positions < 78)
+    np.testing.assert_allclose(
+        found.peak_intensities[inside],
+        calculated.peak_intensities[keep][inside],
+        rtol=1e-5,
+    )
+    # and the |F| are the structure's, on another scale
+    ratio = found.structure_factors[inside] / calculated.structure_factors[keep][inside]
+    np.testing.assert_allclose(ratio, ratio[0], rtol=1e-5)
+
+
+def test_le_bail_intensities_are_never_refined_by_least_squares():
+    model = hkl_model(rietveld_pattern().calculate_profile())
+    phase = model.phase_as(0, HklPhase)
+    model.refine_all()
+    model.refine_model(verbose=False, max_nfev=5, cycles=1)
+    assert phase.intensities is not None
+    assert not phase.intensities.refine.any()
+
+
+def test_a_rietveld_phase_and_an_hkl_phase_together():
+    """CeO2 of unknown structure next to Si: the Si scale is found, and
+    CeO2's peaks take what Si leaves"""
+    truth = rietveld_pattern("Si.cif", "CeO2.cif")
+    silicon = RietveldPhase.from_cif(CIF_DIR / "Si.cif")
+    ceria = HklPhase.from_cif(CIF_DIR / "CeO2.cif")
+    model = hkl_model(truth.calculate_profile(), silicon, ceria)
+    true_scale = float(truth.phase_as(0, RietveldPhase).scale)
+    silicon.scale.set_value(3 * true_scale)
+    model.refine_only(silicon.scale)
+
+    model.refine_model(verbose=False)
+
+    assert float(silicon.scale) == pytest.approx(true_scale, rel=1e-4)
+    assert model.rwp < 0.01
+    assert model.weight_fractions[0] == 1.0
+    assert np.isnan(model.weight_fractions[1])
+
+
+def test_intensity_corrections_are_absorbed_by_the_extracted_intensities():
+    y = rietveld_pattern().calculate_profile()
+    plain = hkl_model(y, corrections=[])
+    plain.extract_intensities(iterations=10)
+    polarised = hkl_model(
+        y, corrections=[Polarisation(fraction=Parameter(0.3, refine=False))]
+    )
+    polarised.extract_intensities(iterations=10)
+
+    assert plain.profile is not None and polarised.profile is not None
+    np.testing.assert_allclose(
+        polarised.profile.intensity, plain.profile.intensity, rtol=1e-6
+    )
+
+
+@pytest.mark.parametrize("extension", [".json", ".toml", ".yaml"])
+def test_extracted_intensities_are_saved_and_loaded(tmp_path, extension):
+    model = hkl_model(rietveld_pattern().calculate_profile())
+    model.extract_intensities()
+    saved = tmp_path / f"model{extension}"
+    model.save(saved)
+    loaded = PatternRefinement.load(saved)
+
+    np.testing.assert_allclose(
+        np.asarray(loaded.phase_as(0, HklPhase).intensities),
+        np.asarray(model.phase_as(0, HklPhase).intensities),
+    )
+    np.testing.assert_allclose(loaded.calculate_profile(), model.calculate_profile())
+
+
+def test_copy_model_leaves_the_model_as_it_is():
+    model = hkl_model(rietveld_pattern().calculate_profile())
+    phase = model.phase_as(0, HklPhase)
+    phase.lattice.a = LatticeParameter(float(phase.lattice.cell()[0]) + 0.003)
+    model.refine_only(phase.lattice)
+    assert phase.intensities is not None
+    before = phase.intensities.value.copy()
+
+    _, refined, _ = model.refine_model(copy_model=True, verbose=False)
+
+    assert refined is not model
+    np.testing.assert_array_equal(phase.intensities.value, before)
+    assert refined.phase_as(0, HklPhase).lattice.cell() != phase.lattice.cell()

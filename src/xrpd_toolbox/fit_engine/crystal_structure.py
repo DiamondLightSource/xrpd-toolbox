@@ -3,7 +3,7 @@ asymmetric unit by symmetry, CIF loading, and calculation of reflection
 positions and intensities."""
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypeAlias, TypeVar
@@ -11,12 +11,9 @@ from typing import Any, Literal, NamedTuple, TypeAlias, TypeVar
 import matplotlib.pyplot as plt
 import numpy as np
 from pydantic import (
-    Field,
-    GetCoreSchemaHandler,
     PrivateAttr,
     model_validator,
 )
-from pydantic_core import core_schema
 
 # from numba import njit
 from xrpd_toolbox.constants.constants import (
@@ -53,7 +50,6 @@ from xrpd_toolbox.fit_engine.peaks import (
     PeakProfile,
     peak_factory,
 )
-from xrpd_toolbox.fit_engine.profile_corrections import ProfileCorrectionType
 from xrpd_toolbox.fit_engine.reflections import (
     allowed_hkl_box,
     filter_hkl_by_q,
@@ -815,159 +811,3 @@ def element_symbol(label: str) -> str:
     if match is None:
         raise ValueError(f"No element symbol in {label!r}")
     return match.group(0)
-
-
-def _scale_parameter(value: float = 1.0, refine: bool = True) -> Parameter:
-    return Parameter(value=value, refine=refine, bounds=[0, np.inf])
-
-
-class Phase(RefinementBaseModel):
-    """One crystalline phase in the sample: its structure and its Rietveld
-    scale factor, which sets how strongly it diffracts. The amount of each
-    phase follows from the scales of all of them: see Phases.weight_fractions.
-
-    corrections apply to this phase only (eg. its crystallite size), after
-    the refinement's corrections, which apply to every phase."""
-
-    structure: Structure
-    scale: Parameter = Parameter(1.0, bounds=[0, np.inf])
-    corrections: list[ProfileCorrectionType] = Field(default_factory=list)
-
-    @classmethod
-    def from_cif(
-        cls,
-        cif_filepath: str | Path,
-        scale: float = 1.0,
-        refine: bool = True,
-    ) -> "Phase":
-        return cls(
-            structure=cif_to_structure(cif_filepath),
-            scale=_scale_parameter(scale, refine),
-        )
-
-    @property
-    def name(self) -> str | None:
-        """The structure's name, or the cif file name if the cif has no name"""
-        if self.structure.name is not None:
-            return self.structure.name
-        if self.structure.source is not None:
-            return Path(self.structure.source).stem
-        return None
-
-    @property
-    def zmv(self) -> float:
-        """Z * M * V: formula units per cell * formula mass * cell volume.
-        A phase's weight is proportional to scale * zmv."""
-        return self.structure.cell_mass * self.structure.volume
-
-
-class Phases(list[Phase]):
-    """All the phases in a sample: a list of Phase, saved as a plain list, so a
-    refinement's parameters are eg. phases[0].structure.lattice.a
-
-    refine_all() / refine_none() act on every parameter of every phase. To
-    refine only the scales of a model:
-        model.refine_only(*model.phases.scales)
-    """
-
-    @classmethod
-    def __get_pydantic_core_schema__(
-        cls, source: Any, handler: GetCoreSchemaHandler
-    ) -> core_schema.CoreSchema:
-        # validate and serialise as list[Phase], then wrap the list in Phases
-        return core_schema.no_info_after_validator_function(cls, handler(list[Phase]))
-
-    @classmethod
-    def from_cif(
-        cls,
-        *cif_filepaths: str | Path,
-        weight_fractions: Sequence[float] | None = None,
-    ) -> "Phases":
-        """eg. Phases.from_cif("Si.cif", "LaB6.cif", weight_fractions=[0.7, 0.3])
-
-        The scales are set so the phases have these weight fractions (equal
-        if not given). Only their ratios matter: a refinement fits the overall
-        size of the scales to the data."""
-        if weight_fractions is None:
-            weight_fractions = [1.0 / len(cif_filepaths)] * len(cif_filepaths)
-
-        if len(weight_fractions) != len(cif_filepaths):
-            raise ValueError(
-                f"{len(cif_filepaths)} cif files but {len(weight_fractions)} "
-                "weight fractions"
-            )
-
-        phases = cls(Phase.from_cif(cif) for cif in cif_filepaths)
-
-        for phase, weight_fraction in zip(phases, weight_fractions, strict=True):
-            phase.scale = _scale_parameter(weight_fraction / phase.zmv)
-
-        return phases
-
-    def add_cif(
-        self, cif_filepath: str | Path, weight_fraction: float | None = None
-    ) -> Phase:
-        """Add a phase at weight_fraction of the new total weight, eg. 0.1
-        makes it 10% of the sample, keeping the ratios of the existing phases.
-        By default each phase gets an equal share."""
-        phase = Phase.from_cif(cif_filepath)
-
-        if len(self) > 0:
-            if weight_fraction is None:
-                weight_fraction = 1.0 / (len(self) + 1)
-
-            if not 0 < weight_fraction < 1:
-                raise ValueError("weight_fraction must be between 0 and 1")
-
-            existing_weight = sum(float(p.scale) * p.zmv for p in self)
-            new_weight = existing_weight * weight_fraction / (1 - weight_fraction)
-            phase.scale = _scale_parameter(new_weight / phase.zmv)
-
-        self.append(phase)
-        return phase
-
-    @property
-    def scales(self) -> list[Parameter]:
-        """Every phase's scale, eg. model.refine_only(*model.phases.scales)"""
-        return [phase.scale for phase in self]
-
-    def refine_all(self) -> None:
-        """Refine every parameter of every phase"""
-        for phase in self:
-            phase.refine_all()
-
-    def refine_none(self) -> None:
-        """Fix every parameter of every phase"""
-        for phase in self:
-            phase.refine_none()
-
-    def get_phase(self, name_or_index: str | int) -> Phase:
-        """A phase by position, or by its structure name"""
-        if isinstance(name_or_index, int):
-            return self[name_or_index]
-
-        for phase in self:
-            if phase.name == name_or_index:
-                return phase
-
-        raise KeyError(
-            f"No phase named {name_or_index}, phases are: "
-            f"{[phase.name for phase in self]}"
-        )
-
-    @property
-    def weight_fractions(self) -> np.ndarray:
-        """Mass fraction of each phase, summing to 1 (Hill & Howard, 1987):
-
-            W_p = S_p (Z M V)_p / sum_i S_i (Z M V)_i
-
-        S is the phase's scale, Z the formula units per cell, M the formula
-        mass and V the cell volume. Assumes the sample is entirely crystalline
-        and the listed phases are all there is (no amorphous content)."""
-        weights = np.array([float(phase.scale) * phase.zmv for phase in self])
-        total = np.sum(weights)
-
-        if total <= 0:
-            raise ValueError("Phase scales must sum to a positive number")
-
-        return weights / total

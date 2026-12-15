@@ -5,16 +5,16 @@ import pytest
 
 from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.background import Background, LinearInterpolationBackground
-from xrpd_toolbox.fit_engine.crystal_structure import Phases
 from xrpd_toolbox.fit_engine.fit_statistics import calculate_rwp
 from xrpd_toolbox.fit_engine.fitting_core import ScatteringData, refine_model
+from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import (
     TCHZ,
     Cagloti,
     ExtendedCaglioti,
     ModifiedPearsonVII,
 )
-from xrpd_toolbox.fit_engine.rietveld import ReitveldRefinement
+from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
 from xrpd_toolbox.utils.unit_conversion import beam_energy_to_wavelength
 
 # Paths relative to this test file
@@ -27,11 +27,11 @@ TEST_DATA_DIR = TEST_DIR / "data" / "i11"
 DATA_FILE = TEST_DATA_DIR / "1410696_summed_mythen3.xye"
 
 
-def lattice_a(model: ReitveldRefinement) -> float:
-    return float(model.phases[0].structure.lattice.a)
+def lattice_a(model: PatternRefinement) -> float:
+    return float(model.phase_as(0, RietveldPhase).structure.lattice.a)
 
 
-def rwp(model: ReitveldRefinement) -> float:
+def rwp(model: PatternRefinement) -> float:
     y_calc = model.calculate_profile()
     return calculate_rwp(y_calc=y_calc, y_obs=model.data.y, y_obs_error=model.data.e)
 
@@ -56,7 +56,7 @@ def test_refine_silicon_save_reload_and_refine_again(tmp_path: Path):
 
     background = LinearInterpolationBackground.estimate(data.x, data.y, points=5)
 
-    model = ReitveldRefinement(
+    model = PatternRefinement(
         data=data, background=background, phases=Phases.from_cif(si_cif)
     )
 
@@ -81,7 +81,7 @@ def test_refine_silicon_save_reload_and_refine_again(tmp_path: Path):
     output_filepath = tmp_path / "refinement.yaml"
     model.save(output_filepath)
 
-    loaded_refinement = ReitveldRefinement.load(output_filepath)
+    loaded_refinement = PatternRefinement.load(output_filepath)
 
     # reloading should give back exactly the refined model
     assert lattice_a(loaded_refinement) == refined_a
@@ -101,7 +101,7 @@ def test_profile_is_stored_and_saved(tmp_path: Path):
     data = ScatteringData.from_xye(
         DATA_FILE, x_unit="tth", data_type="xray", wavelength=0.8266
     ).trim_data(x_min=5)
-    model = ReitveldRefinement(
+    model = PatternRefinement(
         data=data,
         background=LinearInterpolationBackground.estimate(data.x, data.y),
         phases=Phases.from_cif(CIF_DIR / "Si.cif"),
@@ -125,7 +125,7 @@ def test_profile_is_stored_and_saved(tmp_path: Path):
 
     saved = tmp_path / "model.json"
     model.save(saved)
-    reloaded = ReitveldRefinement.load(saved)
+    reloaded = PatternRefinement.load(saved)
     assert reloaded.profile is not None
     np.testing.assert_allclose(reloaded.profile.intensity, y_calc)
 
@@ -138,7 +138,7 @@ def test_two_phase_refinement(tmp_path: Path):
     data = ScatteringData.from_xye(
         DATA_FILE, x_unit="tth", data_type="xray", wavelength=0.8266
     ).trim_data(x_min=5)
-    model = ReitveldRefinement(
+    model = PatternRefinement(
         data=data,
         background=LinearInterpolationBackground.estimate(data.x, data.y),
         phases=Phases.from_cif(
@@ -167,7 +167,7 @@ def test_two_phase_refinement(tmp_path: Path):
     saved = tmp_path / "model.json"
     model.save(saved)
     assert "weight_fractions" in saved.read_text()
-    reloaded = ReitveldRefinement.load(saved)
+    reloaded = PatternRefinement.load(saved)
     np.testing.assert_allclose(reloaded.weight_fractions, model.weight_fractions)
 
 
@@ -182,7 +182,7 @@ def test_refine_silicon_with_other_peak_shapes(tmp_path: Path, irf_cls):
     data = ScatteringData.from_xye(
         DATA_FILE, x_unit="tth", data_type="xray", wavelength=0.8266
     ).trim_data(x_min=5)
-    model = ReitveldRefinement(
+    model = PatternRefinement(
         data=data,
         background=LinearInterpolationBackground.estimate(data.x, data.y),
         phases=Phases.from_cif(CIF_DIR / "Si.cif"),
@@ -198,4 +198,4 @@ def test_refine_silicon_with_other_peak_shapes(tmp_path: Path, irf_cls):
 
     saved = tmp_path / "model.yaml"
     model.save(saved)
-    assert type(ReitveldRefinement.load(saved).irf) is irf_cls
+    assert type(PatternRefinement.load(saved).irf) is irf_cls

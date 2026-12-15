@@ -1,4 +1,4 @@
-"""ReitveldRefinement.refine_axial_heights: refining both FCJ heights with
+"""PatternRefinement.refine_axial_heights: refining both FCJ heights with
 h_l <= s_l (h_l = s_l * h_l_ratio, the ratio bounded to [0, 1])"""
 
 from pathlib import Path
@@ -8,20 +8,23 @@ import pytest
 
 from xrpd_toolbox.core import Parameter, ScatteringData
 from xrpd_toolbox.fit_engine.background import LinearInterpolationBackground
-from xrpd_toolbox.fit_engine.crystal_structure import Phases
+from xrpd_toolbox.fit_engine.pattern_refinement import (
+    START_MAX_H_L_RATIO,
+    PatternRefinement,
+)
 from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ, FCJPseudoVoigt
-from xrpd_toolbox.fit_engine.rietveld import START_MAX_H_L_RATIO, ReitveldRefinement
+from xrpd_toolbox.fit_engine.phases import Phases
 
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
 
-def make_model(**kwargs) -> ReitveldRefinement:
+def make_model(**kwargs) -> PatternRefinement:
     x = np.linspace(10, 50, 8001)
     y = 100 + 0.5 * x
     data = ScatteringData(
         title="test", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8, refine=False)
     )
-    return ReitveldRefinement(
+    return PatternRefinement(
         data=data,
         phases=Phases.from_cif(CIF_DIR / "Si.cif"),
         background=LinearInterpolationBackground.estimate(x, y, points=4),
@@ -29,7 +32,7 @@ def make_model(**kwargs) -> ReitveldRefinement:
     )
 
 
-def fcj(model: ReitveldRefinement) -> FCJPseudoVoigt:
+def fcj(model: PatternRefinement) -> FCJPseudoVoigt:
     assert isinstance(model.irf, FCJPseudoVoigt)
     return model.irf
 
@@ -91,7 +94,7 @@ def test_constraint_is_saved_and_loaded(tmp_path):
     saved = tmp_path / "model.json"
     model.save(saved)
 
-    loaded = ReitveldRefinement.load(saved)
+    loaded = PatternRefinement.load(saved)
     irf = fcj(loaded)
     assert isinstance(irf.h_l, Parameter)
     assert irf.h_l.expr == "irf.s_l * irf.h_l_ratio"
