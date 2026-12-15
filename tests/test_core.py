@@ -4,17 +4,20 @@ import numpy as np
 import pytest
 
 from xrpd_toolbox.core import (
+    Expression,
     Parameter,
     ParameterArray,
+    Refinable,
     ScatteringData,
     XRPDBaseModel,
     XYEData,
     evaluate_expression,
+    refinable,
     safe_exp,
     safe_pow,
     to_ndarray,
 )
-from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel, is_parameter_like
+from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
 
 
 def test_to_ndarray_converts_lists_and_preserves_ndarrays():
@@ -53,49 +56,111 @@ def test_evaluate_expression_uses_safe_globals_and_rejects_bad_input():
     with pytest.raises(ValueError):
         evaluate_expression("a" * 201, {})
 
+    with pytest.raises(ValueError):
+        evaluate_expression("open('x')", {})
+
+    with pytest.raises(ValueError):
+        evaluate_expression("x[0]", {"x": 1})
+
+    # decimals are fine, and ** is protected like pow
+    assert evaluate_expression("x * 2.5", {"x": 2.0}) == 5.0
+    assert evaluate_expression("x ** 2", {"x": 3.0}) == 9.0
+    with pytest.raises(ValueError):
+        evaluate_expression("10 ** 1000", {})
+
 
 class ParameterModel(RefinementBaseModel):
     a: Parameter = Parameter(value=3)
-    b: Parameter = Parameter(value="a + 2")
+    b: Parameter = Parameter(expr="a + 2")
 
 
-def test_parameter_string_expression_with_model_context():
+def test_parameter_constraint_is_applied_by_the_model():
     model = ParameterModel()
-    model.b._ctx = lambda: {"a": float(model.a)}
-    model.b._name = "b"
+    model.apply_constraints()
 
     assert float(model.a) == 3.0
     assert float(model.b) == 5.0
 
-    assert model.a == 3
-    assert model.a < 4
-    assert model.a <= 3
+    model.a.value = 10
+    model.apply_constraints()
+    assert model.b.value == 12.0
+
+    assert model.a == 3 or model.a == 10
+    assert model.a < 11
+    assert model.a <= 10
     assert model.a > 2
 
 
-def test_parameter_arithmetic_returns_raw_numbers_when_possible():
+def test_parameter_old_string_value_becomes_expr():
+    parameter = Parameter.from_dict({"value": "a * 2"})
+    assert parameter.expr == "a * 2"
+    assert parameter.is_constrained
+
+
+def test_parameter_needs_a_value_or_expr():
+    with pytest.raises(ValueError):
+        Parameter()
+
+
+def test_parameter_initial_value_and_reset():
+    parameter = Parameter(value=2.0)
+    assert parameter.initial_value == 2.0
+
+    parameter.value = 5.0
+    parameter.esd = 0.1
+    assert parameter.initial_value == 2.0
+
+    parameter.reset()
+    assert parameter.value == 2.0
+    assert parameter.esd is None
+
+    reloaded = Parameter.from_dict(Parameter(value=5.0, initial_value=1.0).to_dict())
+    assert reloaded.initial_value == 1.0
+    assert reloaded.value == 5.0
+
+
+def test_parameter_arithmetic_returns_expressions():
     a = Parameter(value=3)
+    for result in (a + 2, 2 + a, a * 2, 2 * a, a - 1, 1 - a, a / 2, 6 / a, a**2):
+        assert isinstance(result, Expression)
+        assert isinstance(result, float)
     assert a + 2 == 5
+    assert 2**a == 8
+    assert -a == -3.0
+    assert f"{a:.2f}" == "3.00"
 
 
-def test_is_parameter_like_detects_parameter_in_union_annotations():
-    assert is_parameter_like(Parameter | float)
-    assert not is_parameter_like(float)
+def test_parameter_equality():
+    assert Parameter(value=1.0) == 1.0
+    assert Parameter(value=1.0) == Parameter(value=1.0)
+    # with another Parameter, everything is compared, not just the value
+    assert Parameter(value=1.0) != Parameter(value=1.0, refine=False)
 
 
 def test_parameter_array_serialisation_and_indexing():
     array = ParameterArray.from_array([1, 2, 3], refine=False)
     assert isinstance(array, ParameterArray)
-    assert np.array_equal(array.__array__(), np.array([1.0, 2.0, 3.0]))
+    assert np.array_equal(np.asarray(array), np.array([1.0, 2.0, 3.0]))
+    # no copy: a view of the stored values
+    assert np.shares_memory(np.asarray(array), array.value)
+
     first_item = array[1]
     assert isinstance(first_item, Parameter)
     assert first_item.value == 2
-    assert isinstance(array[1:2], ParameterArray)
-    serialised = array.serialize()
+    assert array[-1].value == 3
+    with pytest.raises(IndexError):
+        array[3]
+
+    sliced = array[1:2]
+    assert isinstance(sliced, ParameterArray)
+    assert sliced.value.tolist() == [2.0]
+
+    serialised = array.to_dict()
     assert serialised["value"] == [1, 2, 3]
+    assert serialised["initial_value"] == [1, 2, 3]
     assert serialised["refine"] == [False, False, False]
 
-    loaded = ParameterArray.model_validate(
+    loaded = ParameterArray.from_dict(
         {
             "value": [4, 5],
             "refine": [True, False],
@@ -104,28 +169,66 @@ def test_parameter_array_serialisation_and_indexing():
         }
     )
     assert isinstance(loaded, ParameterArray)
-    first_item = loaded[0]
-    assert isinstance(first_item, Parameter)
-    assert first_item.value == 4
-    second_item = loaded[1]
-    assert isinstance(second_item, Parameter)
-    assert second_item.refine is False
+    assert loaded[0].value == 4
+    assert loaded[0].refine is True
+    assert loaded[1].refine is False
+    # no initial value saved: it starts from the value
+    assert loaded.initial_value.tolist() == [4, 5]
+
+
+def test_parameter_view_writes_through_to_the_array():
+    array = ParameterArray.from_array([1.0, 2.0])
+    view = array[0]
+    view.value = 7.0
+    view.refine = False
+    view.bounds = [0, 10]
+    view.esd = 0.5
+
+    assert array.value.tolist() == [7.0, 2.0]
+    assert array.refine.tolist() == [False, True]
+    assert array.lower_bounds[0] == 0
+    assert array.upper_bounds[0] == 10
+    assert array[0].esd == 0.5
+    assert array[1].esd is None
+    assert float(view) == 7.0
+
+    array.reset()
+    assert array.value.tolist() == [1.0, 2.0]
+    assert array[0].esd is None
+
+
+def test_parameter_array_append():
+    array = ParameterArray.from_array([1.0])
+    array.append(3.0, refine=False, bounds=(0, 5))
+    assert len(array) == 2
+    assert array[1].value == 3.0
+    assert array[1].refine is False
+    assert array[1].bounds == [0, 5]
+
+
+def test_parameter_array_reads_the_old_list_of_parameters_format():
+    array = ParameterArray.from_dict(
+        {"parameter_array": [Parameter(value=1.0), Parameter(value=2.0, bounds=[0, 5])]}
+    )
+    assert array.value.tolist() == [1.0, 2.0]
+    assert array[1].bounds == [0, 5]
 
 
 def test_parameter_array_json_round_trip_keeps_infinite_bounds():
-    array = ParameterArray(
-        parameter_array=[Parameter(value=1.0), Parameter(value=2.0, bounds=[0, 5])]
+    array = ParameterArray.from_dict(
+        {"parameter_array": [Parameter(value=1.0), Parameter(value=2.0, bounds=[0, 5])]}
     )
 
     # json mode (used for saving to yaml) turns the infinite bounds into None
-    serialised = array.model_dump(mode="json")
+    serialised = array.to_dict(mode="json")
     assert serialised["lower_bounds"] == [None, 0]
 
-    loaded = ParameterArray.model_validate(serialised)
+    loaded = ParameterArray.from_dict(serialised)
 
-    unbounded, bounded = loaded.parameter_array
+    unbounded, bounded = loaded
     assert unbounded.bounds == [-np.inf, np.inf]
     assert bounded.bounds == [0, 5]
+    assert loaded == array
 
 
 class SimpleXRPDModel(XRPDBaseModel):
@@ -172,17 +275,15 @@ class NestedRefinementModel(RefinementBaseModel):
 
 
 class RefinementModelUnderTest(RefinementBaseModel):
-    a: Parameter | float = 1.5
+    a: Refinable = refinable(1.5)
     b: Parameter = Parameter(value=2)
     nested: NestedRefinementModel = NestedRefinementModel()
 
 
-def test_refinement_base_model_parameterisation_and_iteration():
+def test_refinement_base_model_iteration_and_selection():
     model = RefinementModelUnderTest()
-    model.parameterise_all(refine=True)
 
     assert isinstance(model.a, Parameter)
-    assert model.a.refine is True
     assert isinstance(model.b, Parameter)
     assert isinstance(model.nested.c, Parameter)
 
@@ -191,13 +292,13 @@ def test_refinement_base_model_parameterisation_and_iteration():
     assert "b" in paths
     assert "nested.c" in paths
 
-    model.parameterise_all(refine=True)
     model.refine_none()
     assert model.a.refine is False
     assert model.b.refine is False
     assert model.nested.c.refine is False
 
-    model.refine_all(keep_fixed=["b"])
+    model.refine_all()
+    model.fix_parameters(model.b)
     assert model.a.refine is True
     assert model.b.refine is False
     assert model.nested.c.refine is True
@@ -210,8 +311,8 @@ def test_refinement_base_model_parameterisation_and_iteration():
     assert float(model.a) == 4.0
     assert float(model.nested.c) == 6.0
 
-    assert model.get_param_by_path("a") is model.a
-    assert model.get_param_by_path("nested.c") is model.nested.c
+    assert model.resolve_path("a") is model.a
+    assert model.resolve_path("nested.c") is model.nested.c
 
 
 def test_xyedata_from_csv(tmp_path: Path):
@@ -311,26 +412,34 @@ def test_trim_data_rejects_bad_ranges():
         data.trim_data(x_min=20)
 
 
-def test_refine_none_keep_refined_switches_those_parameters_on():
+def test_refine_only_refines_those_parameters_and_fixes_the_rest():
     model = RefinementModelUnderTest()
-    model.parameterise_all(refine=False)
-    assert isinstance(model.a, Parameter)
-
-    model.refine_none(keep_refined=["a", "c"])
+    model.refine_only(model.a, model.nested.c)
     assert model.a.refine is True
     assert model.b.refine is False
     assert model.nested.c.refine is True
 
-
-def test_refine_all_keep_fixed_switches_those_parameters_off():
-    model = RefinementModelUnderTest()
-    model.parameterise_all(refine=True)
-
-    model.refine_all(keep_fixed=["c"])
+    model.refine_parameters(model.b)
+    assert model.b.refine is True
+    # a sub-model stands for all its parameters
+    model.fix_parameters(model.nested)
     assert model.nested.c.refine is False
 
-    model.refine_all()
-    assert model.nested.c.refine is True
+
+def test_selecting_a_parameter_from_another_model_is_an_error():
+    model = RefinementModelUnderTest()
+    other = RefinementModelUnderTest()
+    with pytest.raises(ValueError, match="is not in this"):
+        model.refine_only(other.a)
+    with pytest.raises(TypeError, match="Expected a Parameter"):
+        model.fix_parameters("a")  # type: ignore[arg-type]
+
+
+def test_selecting_a_constrained_parameter_is_an_error():
+    model = RefinementModelUnderTest()
+    model.b = Parameter(expr="a * 2")
+    with pytest.raises(ValueError, match="b is constrained"):
+        model.refine_parameters(model.b)
 
 
 @pytest.mark.parametrize(
@@ -351,9 +460,9 @@ def test_irf_bounds(irf_type, non_negative, unbounded):
 
     irf = getattr(peak_shape_functions, irf_type)()
     for name in non_negative:
-        assert irf.get_param_by_path(name).bounds == [0, np.inf], name
+        assert getattr(irf, name).bounds == [0, np.inf], name
     for name in unbounded:
-        assert irf.get_param_by_path(name).bounds == [-np.inf, np.inf], name
+        assert getattr(irf, name).bounds == [-np.inf, np.inf], name
 
 
 def test_negative_gaussian_width_squared_gives_a_finite_profile():

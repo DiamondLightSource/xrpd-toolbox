@@ -8,12 +8,17 @@ lattice contains exactly its free parameters.
 """
 
 from abc import abstractmethod
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import numpy as np
-from pydantic import BeforeValidator, Field
+from pydantic import Field
 
-from xrpd_toolbox.core import Parameter
+from xrpd_toolbox.core import (
+    Parameter,
+    ParameterOrNumber,
+    RefinableAttribute,
+    RefinableField,
+)
 from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
 
 MIN_POSSIBLE_LATTICE = (
@@ -22,30 +27,22 @@ MIN_POSSIBLE_LATTICE = (
 
 
 class LatticeParameter(Parameter):
-    bounds: list[float] = [MIN_POSSIBLE_LATTICE, np.inf]
+    """A cell length: by default no smaller than a hydrogen atom"""
 
-
-def _as_parameter(parameter_cls: type[Parameter]):
-    """Accept a number (or another Parameter) and store it as parameter_cls,
-    so every cell parameter of a lattice is refinable, even one given as a number"""
-
-    def convert(value: Any) -> Any:
-        if isinstance(value, parameter_cls):
-            return value
-        if isinstance(value, Parameter):
-            return parameter_cls(**value.model_dump())
-        if isinstance(value, (int, float, np.integer, np.floating)):
-            return parameter_cls(value=float(value))
-        return value  # eg. a dict from a saved file
-
-    return BeforeValidator(convert)
+    __slots__ = ()
+    default_bounds = (MIN_POSSIBLE_LATTICE, np.inf)
 
 
 # a cell length in Angstrom, given as a number or a Parameter and stored as a
-# LatticeParameter
-Length = Annotated[float | Parameter, _as_parameter(LatticeParameter)]
-# a cell angle in degrees, given as a number or a Parameter and stored as a Parameter
-Angle = Annotated[float | Parameter, _as_parameter(Parameter)]
+# LatticeParameter. Unlike other Refinable values a number is refined, as a
+# lattice from a CIF is
+# a cell angle in degrees, given as a number or a Parameter, stored as a Parameter
+if TYPE_CHECKING:
+    Length = RefinableAttribute[LatticeParameter, ParameterOrNumber]
+    Angle = RefinableAttribute[Parameter, ParameterOrNumber]
+else:
+    Length = Annotated[LatticeParameter, RefinableField(LatticeParameter, refine=True)]
+    Angle = Annotated[Parameter, RefinableField(Parameter, refine=True)]
 
 CellParameters = tuple[float, float, float, float, float, float]
 

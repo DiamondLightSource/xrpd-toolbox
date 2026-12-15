@@ -12,6 +12,9 @@ from xrpd_toolbox.core import XRPDBaseModel
 
 _FRAC_RE = re.compile(r"([+-]?\d+)/(\d+)")
 
+# parsed symmetry operations, by symop strings (see get_rotations_and_translations)
+_SYMMETRY_OPERATIONS_CACHE: dict[tuple[str, ...], tuple[np.ndarray, np.ndarray]] = {}
+
 
 def frac_to_decimal_string(sym_strs: np.ndarray, dp: int = 3):
     """
@@ -159,7 +162,21 @@ class SpaceGroup(XRPDBaseModel):
 
         return ops
 
-    def get_rotations_and_translations(self):
+    def get_rotations_and_translations(self) -> tuple[np.ndarray, np.ndarray]:
+        """The symmetry operations as (rotations (S, 3, 3), translations (S, 3)).
+
+        They depend only on the symop strings, so are parsed once per space
+        group and returned read-only."""
+        key = tuple(self.symops)
+        operations = _SYMMETRY_OPERATIONS_CACHE.get(key)
+        if operations is None:
+            rotations, translations = self._parse_rotations_and_translations()
+            rotations.setflags(write=False)
+            translations.setflags(write=False)
+            operations = _SYMMETRY_OPERATIONS_CACHE[key] = (rotations, translations)
+        return operations
+
+    def _parse_rotations_and_translations(self) -> tuple[np.ndarray, np.ndarray]:
         ops = self._normalise_symmetry_operations(self.symops)
 
         # Split into coordinates (N,3)
@@ -264,6 +281,17 @@ class IntTabCryst(XRPDBaseModel):
             sg_name = spacegroup_name.replace(" ", "")
 
         sg = self.spacegroups.get(sg_name)
+
+        if sg is None:
+            # a full Hermann-Mauguin symbol, eg. "P 1 21/c 1" (as in a cif)
+            sg = next(
+                (
+                    group
+                    for group in self.spacegroups.values()
+                    if group.hermann_mauguin.replace(" ", "") == sg_name
+                ),
+                None,
+            )
 
         if sg is None:
             first_setting_sg_name = self._assume_first_setting(sg_name)

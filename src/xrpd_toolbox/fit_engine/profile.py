@@ -30,6 +30,9 @@ class PhaseProfile(XRPDBaseModel):
                             Lorentz factor, phase scale and any intensity
                             corrections
         fwhm[i]             the peak width, from the IRF (once calculated)
+        gaussian_broadening[i], lorentzian_broadening[i]
+                            sample broadening (FWHM, degrees 2theta) added to
+                            the IRF's widths, eg. by Microstructure (None: none)
     pattern is the phase's calculated intensity at each x (zero until the
     peaks are calculated).
     """
@@ -42,6 +45,8 @@ class PhaseProfile(XRPDBaseModel):
     positions: SerialisableNDArray = Field(repr=False)
     intensities: SerialisableNDArray = Field(repr=False)
     fwhm: SerialisableNDArray | None = Field(default=None, repr=False)
+    gaussian_broadening: SerialisableNDArray | None = Field(default=None, repr=False)
+    lorentzian_broadening: SerialisableNDArray | None = Field(default=None, repr=False)
     pattern: SerialisableNDArray = Field(repr=False)
 
     @model_validator(mode="after")
@@ -63,6 +68,19 @@ class PhaseProfile(XRPDBaseModel):
     def __len__(self) -> int:
         return len(self.hkl)
 
+    def broaden(
+        self, gaussian: np.ndarray | float = 0.0, lorentzian: np.ndarray | float = 0.0
+    ) -> None:
+        """Add sample broadening (FWHM, degrees 2theta) to every reflection:
+        Gaussian widths add in quadrature, Lorentzian ones linearly"""
+        old_g = 0.0 if self.gaussian_broadening is None else self.gaussian_broadening
+        old_l = (
+            0.0 if self.lorentzian_broadening is None else self.lorentzian_broadening
+        )
+        n = len(self)
+        self.gaussian_broadening = np.broadcast_to(np.hypot(old_g, gaussian), n).copy()
+        self.lorentzian_broadening = np.broadcast_to(old_l + lorentzian, n).copy()
+
     def reflections(self) -> Reflections:
         """hkl and positions of every reflection"""
         return Reflections(hkl=self.hkl, positions=self.positions)
@@ -78,6 +96,7 @@ class Profile(XRPDBaseModel):
     x: SerialisableNDArray = Field(repr=False)
     background: SerialisableNDArray = Field(repr=False)
     phases: list[PhaseProfile] = Field(repr=False)
+    wavelength: float | None = None  # Angstrom
 
     @property
     def intensity(self) -> np.ndarray:

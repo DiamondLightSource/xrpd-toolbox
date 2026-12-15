@@ -11,12 +11,15 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import find_peaks
 
-from xrpd_toolbox.core import Parameter, XYEData
+from xrpd_toolbox.core import VALUES_ONLY, Parameter, XYEData
 from xrpd_toolbox.fit_engine.background import (
     BackgroundType,
     ConstantBackground,
 )
-from xrpd_toolbox.fit_engine.fitting_core import Model, RefinementBaseModel
+from xrpd_toolbox.fit_engine.fitting_core import (
+    Model,
+    RefinementBaseModel,
+)
 from xrpd_toolbox.fit_engine.peaks import (
     GaussianPeak,
     Peak,
@@ -163,7 +166,7 @@ class SampleAligner(Model[XYEData]):
                 peak_cls = peak_factory(peak_type)
 
                 sample_peak = peak_cls.model_validate(peak)
-                sample_peak.parameterise_all(refine=True)
+                sample_peak.refine_all()
                 sample_peak.normalised = False
                 assert isinstance(sample_peak.centre, Parameter)
                 sample_peak.centre.bounds = [
@@ -330,10 +333,10 @@ def sample_alignment_model_builder(
 
 def run_sample_alignment(data: XYEData | str) -> SampleAligner:
     gauss_model = sample_alignment_model_builder(data, "gaussian")
-    _, gauss_model, gauss_result = gauss_model.refine()
+    _, gauss_model, gauss_result = gauss_model.refine_model()
 
     tophat_model = sample_alignment_model_builder(data, "tophat")
-    _, tophat_model, tophat_result = tophat_model.refine()
+    _, tophat_model, tophat_result = tophat_model.refine_model()
 
     if gauss_result.cost < tophat_result.cost:
         print("gaussian wins")
@@ -393,7 +396,6 @@ def sample_alignement(
     best_model = run_sample_alignment(data=xyedata)
 
     sample_centre_result = best_model.get_sample_centre()
-    sample_centre_result.deparameterise_all()
 
     plot_data = best_model.get_plot_data()
     # plot_data.plot()
@@ -404,7 +406,8 @@ def sample_alignement(
     if save_file is not None:
         plot_data.plot(save_to=str(save_file))
 
-    return sample_centre_result.model_dump_json()
+    # plain numbers, not Parameters, for the bluesky plan
+    return sample_centre_result.model_dump_json(context=VALUES_ONLY)
 
 
 def sample_alignment_i15_1(

@@ -21,10 +21,21 @@ def merge_peaks(
     Returns each peak's 2theta, the hkl that contribute to it, and each of
     the summed arrays (eg. intensity, multiplicity) summed over the peak.
     """
+    order, group_starts, merged_tth, merged_hkl = peak_groups(two_theta, hkl, tol)
+    return merged_tth, merged_hkl, sum_peak_groups(order, group_starts, *summed)
+
+
+def peak_groups(
+    two_theta: np.ndarray, hkl: np.ndarray, tol: float = 1e-5
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[np.ndarray]]:
+    """How merge_peaks groups reflections into peaks, which depends only on
+    their angles: the order that sorts them by 2theta, where each peak starts
+    in that order, each peak's 2theta and each peak's hkl. Sum values over the
+    peaks with sum_peak_groups."""
     # Sort by 2θ
-    sort_idx = np.argsort(two_theta, kind="stable")
-    tth = two_theta[sort_idx]
-    hkl_sorted = hkl[sort_idx]
+    order = np.argsort(two_theta, kind="stable")
+    tth = two_theta[order]
+    hkl_sorted = hkl[order]
 
     # Find group boundaries
     new_group = np.concatenate(([True], np.diff(tth) > tol))
@@ -36,9 +47,14 @@ def merge_peaks(
     group_indices = np.split(np.arange(len(tth)), group_starts[1:])
     merged_hkl = [hkl_sorted[idx] for idx in group_indices]
 
-    merged_sums = [np.add.reduceat(array[sort_idx], group_starts) for array in summed]
+    return order, group_starts, merged_tth, merged_hkl
 
-    return merged_tth, merged_hkl, merged_sums
+
+def sum_peak_groups(
+    order: np.ndarray, group_starts: np.ndarray, *summed: np.ndarray
+) -> list[np.ndarray]:
+    """Each array summed over the peaks of peak_groups"""
+    return [np.add.reduceat(array[order], group_starts) for array in summed]
 
 
 # @njit
@@ -46,25 +62,24 @@ def merge_peaks(
 def hkl_laue_reduction(
     hkl: np.ndarray, rotations: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Laue reduction with positive-preference canonicalisation.
-    """
+    """Reduce reflections to one per set of equivalents, with the number of
+    them in hkl (its multiplicity, if hkl holds every allowed reflection in a
+    sphere of Q).
 
-    equiv = np.einsum("rij,nj->rni", rotations, hkl, optimize=True)
-    equiv = np.rint(equiv).astype(int)  # (R,N,3)
+    The equivalents of h are h R for every rotation R of the space group (the
+    convention of allowed_reflections: Miller indices transform as row
+    vectors), and their opposites: powder data obey Friedel's law, so the
+    Laue group includes the inversion. Each set is represented by its
+    lexicographically largest member, which, as an equivalent, has the same
+    |Q|."""
+    equiv = np.einsum("nj,rji->nri", hkl, rotations, optimize=True)
+    equiv = np.rint(equiv).astype(int)  # (N, R, 3)
+    equiv = np.concatenate([equiv, -equiv], axis=1)  # (N, 2R, 3)
 
-    # → (N,R,3)
-    equiv = np.transpose(equiv, (1, 0, 2))
-
-    # enforce "first non-zero positive" rule
-    equiv = np.abs(equiv)
-
-    # sort to get positive hkls
+    # the largest of each reflection's equivalents
     order = np.lexsort((equiv[:, :, 2], equiv[:, :, 1], equiv[:, :, 0]))
-    canonical = equiv[np.arange(len(equiv)), order[:, -1]]  # -1 not 0
-    # --------------------------------------------------
-    # Step 3: unique + multiplicity
-    # --------------------------------------------------
+    canonical = equiv[np.arange(len(equiv)), order[:, -1]]
+
     unique, counts = np.unique(canonical, axis=0, return_counts=True)
 
     return unique, counts

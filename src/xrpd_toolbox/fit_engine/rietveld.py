@@ -2,20 +2,24 @@
 more crystalline phases, an instrument resolution function and a background."""
 
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Annotated, Any, TypeVar
 
 import numpy as np
 
 # from numba import njit
-from pydantic import Field, computed_field
+from pydantic import BeforeValidator, Field, computed_field
 
 from xrpd_toolbox.core import (
     Parameter,
+    Refinable,
     ScatteringData,
+    is_number,
+    refinable,
 )
 from xrpd_toolbox.fit_engine.background import (
     Background,
     BackgroundType,
+    ConstantBackground,
 )
 from xrpd_toolbox.fit_engine.crystal_structure import Phase, Phases
 from xrpd_toolbox.fit_engine.fit_statistics import (
@@ -30,23 +34,50 @@ from xrpd_toolbox.fit_engine.fitting_core import (
     Model,
 )
 from xrpd_toolbox.fit_engine.peak_shape_functions import (
+    IRF,
+    TCHZ,
     FCJPseudoVoigt,
     IntrumentResolutionFunction,
 )
 from xrpd_toolbox.fit_engine.profile import PhaseProfile, Profile
 from xrpd_toolbox.fit_engine.profile_corrections import (
-    CapillaryAbsorption,
+    Microstructure,
     Polarisation,
     ProfileCorrection,
     ProfileCorrectionType,
     SampleDisplacement,
+    SystematicShifts,
 )
-from xrpd_toolbox.plotting import FittedDataPlot
 from xrpd_toolbox.utils.unit_conversion import (
     beam_energy_to_wavelength,
 )
 
 CorrectionT = TypeVar("CorrectionT", bound=ProfileCorrection)
+IRFT = TypeVar("IRFT", bound=IRF)
+BackgroundT = TypeVar("BackgroundT", bound=Background)
+ComponentT = TypeVar("ComponentT")
+
+
+def _as_type(component: Any, expected: type[ComponentT], name: str) -> ComponentT:
+    if not isinstance(component, expected):
+        raise TypeError(
+            f"The {name} is a {type(component).__name__}, not a {expected.__name__}"
+        )
+    return component
+
+
+# the largest starting h_l / s_l of refine_axial_heights
+START_MAX_H_L_RATIO = 0.5
+
+
+def _constant_background(value: Any) -> Any:
+    """A number or Parameter given as a background: a ConstantBackground (a
+    number is fixed, as a Refinable one is)"""
+    if is_number(value):
+        return ConstantBackground(value=Parameter(value=float(value), refine=False))
+    if isinstance(value, Parameter):
+        return ConstantBackground(value=value)
+    return value
 
 
 def _default_corrections(data: ScatteringData) -> list[ProfileCorrectionType]:
@@ -66,7 +97,7 @@ class ReitveldRefinement(Model[ScatteringData]):
     weight_fractions gives the amount of each phase."""
 
     phases: Phases
-    zero_offset: int | float | Parameter = Parameter(value=0, bounds=[-10, 10])
+    zero_offset: Refinable = refinable(value=0, bounds=[-10, 10])
 
     # instrument and sample corrections (polarisation, absorption, sample
     # displacement...), applied to every phase. By default x-ray data are
@@ -76,8 +107,9 @@ class ReitveldRefinement(Model[ScatteringData]):
     )
 
     irf: IntrumentResolutionFunction = Field(default=FCJPseudoVoigt())
-    background: np.ndarray | float | int | BackgroundType | Parameter = Parameter(
-        value=0
+    # a Background; a number or Parameter given for it is a ConstantBackground
+    background: Annotated[BackgroundType, BeforeValidator(_constant_background)] = (
+        Field(default_factory=lambda: ConstantBackground(value=Parameter(value=0)))
     )
     profile: Profile | None = Field(
         default=None, repr=False
@@ -91,8 +123,11 @@ class ReitveldRefinement(Model[ScatteringData]):
         # many orders of magnitude out. Before anything has been calculated,
         # scale them to fit the data (keeping their ratios, so the weight
         # fractions are unchanged). A saved refinement keeps its scales.
+        # The estimate is the starting point, so it is the initial value too.
         if self.profile is None and len(self.phases) > 0:
             self.estimate_scale()
+            for phase in self.phases:
+                phase.scale.initial_value = phase.scale.value
 
     def add_cif(
         self, cif_filepath: str | Path, weight_fraction: float | None = None
@@ -100,6 +135,43 @@ class ReitveldRefinement(Model[ScatteringData]):
         """Add a phase from a cif file at weight_fraction of the sample, eg.
         0.1 for 10%, keeping the ratios of the existing phases."""
         return self.phases.add_cif(cif_filepath, weight_fraction=weight_fraction)
+
+    def refine_axial_heights(self) -> None:
+        """Refine both FCJ axial divergence heights, s_l and h_l, with
+        h_l <= s_l: h_l is constrained to s_l * irf.h_l_ratio, and the ratio
+        (bounded to [0, 1]) is refined in its place.
+
+        Not the default: h_l is usually fixed, as the two are strongly
+        correlated. The profile is unchanged by swapping s_l and h_l, so the
+        larger refined height is s_l whichever of the sample and detector it
+        belongs to. s_l and h_l_ratio are set to refine; to choose again, eg.
+        model.refine_only(irf.s_l, irf.h_l_ratio, ...).
+
+        Equal heights are a stationary point (by the symmetry, the profile
+        does not change to first order in s_l - h_l), where the refinement
+        stays. So the ratio starts at no more than START_MAX_H_L_RATIO,
+        keeping s_l + h_l, the combination the data fix best."""
+        irf = self.irf_as(FCJPseudoVoigt)
+
+        s_l, h_l = sorted((float(irf.s_l), float(irf.h_l)), reverse=True)
+        total = s_l + h_l
+        ratio = min(h_l / s_l, START_MAX_H_L_RATIO) if s_l > 0 else 0.0
+
+        irf.s_l = Parameter(value=total / (1 + ratio), bounds=[0, np.inf])
+        irf.h_l_ratio = Parameter(value=ratio, bounds=[0, 1])
+        irf.h_l = Parameter(bounds=[0, np.inf], expr="irf.s_l * irf.h_l_ratio")
+        self.apply_constraints()
+
+    def irf_as(self, irf_type: type[IRFT]) -> IRFT:
+        """The irf, which must be an irf_type: typed as one, so that its own
+        parameters are, eg. model.irf_as(FCJPseudoVoigt).s_l.refine = False.
+        (Or keep a reference to the irf you gave the model.)"""
+        return _as_type(self.irf, irf_type, "irf")
+
+    def background_as(self, background_type: type[BackgroundT]) -> BackgroundT:
+        """The background, which must be a background_type: typed as one, eg.
+        model.background_as(ChebyshevBackground).coefficients"""
+        return _as_type(self.background, background_type, "background")
 
     def get_correction(self, correction_type: type[CorrectionT]) -> CorrectionT:
         """The first correction of this type, eg.
@@ -136,19 +208,12 @@ class ReitveldRefinement(Model[ScatteringData]):
             scale = 1.0  # no peaks in range, or nothing above background
 
         for phase in self.phases:
-            if isinstance(phase.scale, Parameter):
-                phase.scale.value = float(phase.scale) * scale
-            else:
-                phase.scale = float(phase.scale) * scale
+            phase.scale.value = float(phase.scale) * scale
 
         return scale
 
-    def _calculate_background(self) -> np.ndarray | float | int:
-        if isinstance(self.background, Background):
-            return self.background.calculate(x=self.data.x)
-        if isinstance(self.background, Parameter):
-            return float(self.background)
-        return self.background
+    def _calculate_background(self) -> np.ndarray:
+        return self.background.calculate(x=self.data.x)
 
     def _build_profile(self) -> Profile:
         """Every phase's reflections, scaled, at their Bragg angles (plus the
@@ -181,7 +246,12 @@ class ReitveldRefinement(Model[ScatteringData]):
             np.asarray(self._calculate_background(), dtype=float), x.shape
         ).copy()
 
-        return Profile(x=x, background=background, phases=phase_profiles)
+        return Profile(
+            x=x,
+            background=background,
+            phases=phase_profiles,
+            wavelength=float(self.data.wavelength),
+        )
 
     def _calculate_peaks(self, profile: Profile) -> None:
         """Each phase's pattern (and peak widths) from its reflections"""
@@ -191,10 +261,20 @@ class ReitveldRefinement(Model[ScatteringData]):
 
         for phase in profile.phases:
             centres = phase.positions - zero_offset
+            # sample broadening, only for an IRF that takes it (see
+            # ThompsonCoxHastingsWidths)
+            broadening = {}
+            if phase.gaussian_broadening is not None:
+                broadening["gaussian"] = phase.gaussian_broadening
+            if phase.lorentzian_broadening is not None:
+                broadening["lorentzian"] = phase.lorentzian_broadening
             phase.pattern = self.irf.calculate_profile(
-                x=x, peak_centres=centres, peak_intensities=phase.intensities
+                x=x,
+                peak_centres=centres,
+                peak_intensities=phase.intensities,
+                **broadening,
             )
-            widths = self.irf.calculate_peak_widths(centres)
+            widths = self.irf.calculate_peak_widths(centres, **broadening)
             phase.fwhm = widths[0] if isinstance(widths, tuple) else widths
 
     def _calculate(self) -> Profile:
@@ -314,106 +394,158 @@ class ReitveldRefinement(Model[ScatteringData]):
 
         return self.data.y - self.calculate_profile()
 
-    def plot(self):
-        calculated_intensity = self.calculate_profile()
-
-        if isinstance(self.background, Background):
-            background = self.background.calculate(self.data.x)
-        else:
-            background = float(self.background)
-
-        plot_data = FittedDataPlot(
-            **self.data.model_dump(),
-            calc=calculated_intensity,
-            diff=self.data.y - calculated_intensity,
-            background=background,
-        )
-        plot_data.plot()
-
 
 if __name__ == "__main__":
-    output_name = "/workspaces/outputs/test.toml"
+    from xrpd_toolbox.fit_engine.background import ChebyshevBackground
 
-    # from xrpd_toolbox.fit_engine.fitting_core import refine_model
+    REPO = Path(__file__).resolve().parents[3]
+    OUTPUT = REPO.parent / "outputs" / "silicon.toml"
 
-    def test_refine_silicon():
-        cif_filepath = "/workspaces/XRPD-Toolbox/cifs/Si.cif"
-
-        beam_energy = 15
-        wavelength = beam_energy_to_wavelength(beam_energy)
-
-        # below ~3 deg the data is direct beam / beamstop scatter, which no
-        # smooth background can follow (it dominated chi^2). Si 111 is at ~15 deg.
-        two_theta_min = 5.0
-
+    def refine_silicon() -> ReitveldRefinement:
+        """Silicon (I11, MYTHEN, 15 keV) refined step by step, adding a few
+        parameters at a time: refining everything at once from the starting
+        values falls into a false minimum (Rwp ~11%)"""
         data = ScatteringData.from_xye(
-            "/workspaces/XRPD-Toolbox/tests/data/i11/1410696_summed_mythen3.xye",
-            #  "/workspaces/outputs/1429744_summed_mythen3.xye",
+            REPO / "tests" / "data" / "i11" / "1410696_summed_mythen3.xye",
             x_unit="tth",
             data_type="xray",
-            wavelength=Parameter(value=wavelength, refine=True, bounds=[0, np.inf]),
+            wavelength=Parameter(
+                value=beam_energy_to_wavelength(15), bounds=[0, np.inf]
+            ),
         )
-        data = data.trim_data(x_min=two_theta_min)
+        # below ~3 deg the data is direct beam / beamstop scatter, which no
+        # smooth background can follow. Si 111 is at ~15 deg
+        data = data.trim_data(x_min=5.0)
 
-        from xrpd_toolbox.fit_engine.background import ChebyshevBackground
-
-        background = ChebyshevBackground.estimate(data.x, data.y, degree=12)
-
+        irf = FCJPseudoVoigt()
         model = ReitveldRefinement(
             data=data,
-            background=background,
-            phases=Phases.from_cif(cif_filepath),
+            background=ChebyshevBackground.estimate(data.x, data.y, degree=21),
+            phases=Phases.from_cif(REPO / "cifs" / "Si.cif"),
+            irf=irf,
             # I11 scatters in the vertical plane, perpendicular to the
             # (horizontal) polarisation of the synchrotron beam
-            corrections=[Polarisation(fraction=1.0)],
+            corrections=[Polarisation(fraction=0.95), SampleDisplacement()],
+        )
+        phase = model.phases[0]
+        silicon = phase.structure.atoms[0]
+
+        def step(*parameters) -> None:
+            """Refine these too (with everything from the earlier steps)"""
+            model.refine_parameters(*parameters)
+            model.refine_model(verbose=False)
+            print(f"{list(parameters)} Rwp {model.rwp:.3f}%")
+
+        # Si is a wavelength standard: in a cubic cell the peak positions only
+        # depend on wavelength / a, so the two can't both be refined. a stays
+        # at the CIF's value (set it to the certified value of the standard
+        # used) and the wavelength is refined. Si sits on a special position
+        # (no coordinates to refine) and its occupancy is 1
+        model.refine_none()
+
+        step(phase.scale)
+        step(
+            model.data.wavelength,
+            model.zero_offset,
+            model.background,
+        )
+        step(silicon.b_iso)
+        step(irf.u, irf.w, irf.x, irf.y)
+        # the asymmetry from axial divergence. H/L is fixed: it is strongly
+        # correlated with S/L
+        step(irf.s_l)
+        # the sample displacement also absorbs smooth errors in the MYTHEN
+        # angle calibration, so the wavelength is only as good as that
+        displacement = model.get_correction(SampleDisplacement)
+        step(
+            displacement.perpendicular,
+            displacement.parallel,
         )
 
-        # Si is the wavelength standard: for a cubic cell the peak positions only
-        # depend on wavelength / a, so the two cannot both be refined.
-        # Fix a (at the value in the CIF - set it to the certified value of the Si
-        # standard used) and refine the wavelength instead.
-        model.get_param_by_path("phases[0].structure.lattice.a").refine = False
+        # a check: a standard has no sample broadening, so with the IRF's
+        # Lorentzian widths fixed the crystallites should refine to very large
+        # and the strain to ~0 (the instrument is all the width)
+        microstructure = Microstructure(size=10_000, strain=1e-5)
+        model.corrections.append(microstructure)
+        model.fix_parameters(irf.x, irf.y)
+        step(microstructure.size, microstructure.strain)
+        model.fix_parameters(microstructure)
 
-        # Refine in stages - refining everything at once from the starting
-        # values falls into a false minimum (Rwp ~40%)
-
-        # 1. scale, wavelength, zero and background with the peak shape fixed
-        model.irf.refine_none()
-        model.refine(plot=True, verbose=False, block=False)
-
-        # 2. + peak widths (Gaussian u, w and Lorentzian x, y)
-        model.irf.refine_none(keep_refined=["u", "w", "x", "y"])
-        model.refine(plot=True, verbose=False, block=False)
-
-        # 3. + axial divergence asymmetry (S/L; H/L is fixed as the two are
-        # strongly correlated), sample displacement and the Si displacement
-        # parameter.
-        # The MYTHEN angle calibration is known to be imperfect, and the
-        # displacement terms also absorb that (so the refined wavelength is
-        # only as good as the calibration)
-        model.irf.refine_none(keep_refined=["u", "w", "x", "y", "s_l"])
-        model.corrections.append(SampleDisplacement())
-        model.corrections.append(CapillaryAbsorption())
-
-        print(model.corrections)
-
-        model.phases[0].structure.atoms.b_iso[0].refine = True
+        # B -> anisotropic U: on Si's site (-43m) U is isotropic, which the
+        # site symmetry constraints enforce as soon as U is set (U22 = U33 =
+        # U11, U12 = U13 = U23 = 0), so U11 refines to B / 8 pi^2
+        b_iso = float(silicon.b_iso)
+        silicon.u_aniso = [b_iso / (8 * np.pi**2)] * 3 + [0, 0, 0]
+        silicon.b_iso = 0.0
+        step(silicon.u_aniso)
 
         print(model.get_refinement_parameters())
-
-        model.refine(plot=True, verbose=False)
-
-        model.save(output_name)
-
         return model
 
-    def test_load_refinement_and_refine():
-        loaded_refinement = ReitveldRefinement.load(output_name)
+    # model = refine_silicon()
+    # OUTPUT.parent.mkdir(exist_ok=True)
+    # model.save(OUTPUT)
+    # ReitveldRefinement.load(OUTPUT).plot()
 
-        loaded_refinement.calculate_profile()
-        loaded_refinement.plot()
+    def refine_GdOHCO3() -> ReitveldRefinement:  # noqa: N802
+        """Gadolinium carbonate hydroxide, GdOHCO3 (P212121), from laboratory
+        Cu K-alpha1 data (Bragg-Brentano), refined step by step against the
+        ICSD structure (Tahara et al., Z. Kristallogr. 222, 326 (2007))"""
+        data = ScatteringData.from_xye(
+            REPO / "tests" / "data" / "cw_xrd" / "GdOHCO3.xy",
+            wavelength=1.5406,  # Cu K-alpha1: a laboratory source, fixed
+            x_unit="tth",
+            data_type="xray",
+        )
 
-        # refine_model(loaded_refinement)
+        irf = TCHZ()
+        model = ReitveldRefinement(
+            data=data,
+            background=ChebyshevBackground.estimate(data.x, data.y, degree=8),
+            phases=Phases.from_cif(REPO / "cifs" / "GdOHCO3.cif"),
+            irf=irf,
+            corrections=[
+                # an unpolarised laboratory beam (no monochromator)
+                Polarisation(fraction=0.5),
+                # flat plate aberrations: displacement and transparency
+                SystematicShifts(),
+            ],
+        )
+        phase = model.phases[0]
+        gadolinium, *light_atoms = phase.structure.atoms
 
-    model = test_refine_silicon()
-    # test_load_refinement_and_refine()
+        def step(*parameters) -> None:
+            """Refine these too (with everything from the earlier steps)"""
+            model.refine_parameters(*parameters)
+            model.refine_model(verbose=False)
+            print(f"{list(parameters)} Rwp {model.rwp:.3f}%")
+
+        # the cif's "B_iso" values (~0.01) are U, not B: start every atom
+        # from a typical B instead
+        for atom in phase.structure.atoms:
+            atom.b_iso = 0.5
+
+        model.refine_none()
+
+        step(phase.scale)
+        step(model.zero_offset, model.background)
+        step(phase.structure.lattice)
+        step(irf.u, irf.w, irf.x, irf.y)
+        shifts = model.get_correction(SystematicShifts)
+        step(shifts.sycos, shifts.sysin)
+        # Berar-Baldinozzi asymmetry, mostly from axial divergence
+        step(irf.p1, irf.p2)
+        # Gd scatters most of the X-rays (Z = 64): its position first, then an
+        # overall B (Gd's). Expect B ~0: absorption and surface roughness in
+        # a flat plate of a strongly absorbing sample lower B
+        step(gadolinium.x, gadolinium.y, gadolinium.z)
+        step(gadolinium.b_iso)
+        # C and O: X-rays see them much less than Gd, so they are less well
+        # determined - compare the shifts with the single crystal structure
+        step(*[p for atom in light_atoms for p in (atom.x, atom.y, atom.z)])
+
+        print(model.get_refinement_parameters())
+        return model
+
+    model = refine_GdOHCO3()
+    model.plot()

@@ -67,3 +67,16 @@ def test_matches_brute_force_structure_factor(spacegroup):
         allowed_reflections(HKL, rotations, translations),
         brute_force_allowed(HKL, rotations, translations),
     )
+
+
+def test_symmetry_operations_are_parsed_once_and_read_only():
+    spacegroup = ITC_TABLES["Fd-3m"]
+    rotations, translations = spacegroup.get_rotations_and_translations()
+    again = spacegroup.get_rotations_and_translations()
+    assert again[0] is rotations
+    assert not rotations.flags.writeable
+    assert not translations.flags.writeable
+
+    fresh_rotations, fresh_translations = spacegroup._parse_rotations_and_translations()
+    assert np.array_equal(rotations, fresh_rotations)
+    assert np.array_equal(translations, fresh_translations)

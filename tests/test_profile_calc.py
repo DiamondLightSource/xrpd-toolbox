@@ -66,7 +66,7 @@ def test_refine_silicon_save_reload_and_refine_again(tmp_path: Path):
     model.irf.refine_none()
 
     starting_rwp = rwp(model)
-    model.refine(plot=False)
+    model.refine_model(plot=False)
     refined_rwp = rwp(model)
     refined_profile = np.asarray(model.calculate_profile())
     refined_a = lattice_a(model)
@@ -190,7 +190,7 @@ def test_refine_silicon_with_other_peak_shapes(tmp_path: Path, irf_cls):
     )
     starting_rwp = rwp(model)
 
-    model.refine(plot=False, verbose=False)
+    model.refine_model(plot=False, verbose=False)
 
     assert rwp(model) < starting_rwp
     assert np.isfinite(model.goof) and model.goof > 0

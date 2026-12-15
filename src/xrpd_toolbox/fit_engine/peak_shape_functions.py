@@ -1,15 +1,13 @@
 import math
 from abc import abstractmethod
 from collections.abc import Callable
-from functools import cache
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 import numpy as np
 from numba import njit
-from pydantic import Field
 
-from xrpd_toolbox.core import Parameter
-from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
+from xrpd_toolbox.core import Parameter, Refinable, refinable
+from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
 
 # a peak can't be infinitely sharp (its shape would divide by zero)
 MIN_FWHM = 1e-6  # degrees
@@ -88,8 +86,13 @@ def tchz_fwhm(
     return hg, hl
 
 
-class IRF(RefinementBaseModel):
-    wdt: float | int = 8.0  # window for peak calculation. 5 = 5 * fwhm
+class IRF(Component):
+    """An instrument resolution function: the peak shape and width against
+    angle. Subclass it for your own (see Component)."""
+
+    type_field: ClassVar[str] = "irf_type"
+
+    wdt: float | int = 10.0  # window for peak calculation. 5 = 5 * fwhm
 
     @abstractmethod
     def calculate_peak_widths(self, peak_centres: np.ndarray):
@@ -193,9 +196,9 @@ class Cagloti(IRF):
     # FWHM^2 = u tan^2(theta) + v tan(theta) + w. u and v can be negative;
     # only the total must be >= 0, which caglioti_fwhm enforces. w is the
     # width^2 as theta -> 0, so is >= 0
-    u: float | Parameter = Field(default=Parameter(value=0.002))
-    v: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    w: float | Parameter = Field(default=Parameter(value=0.0006, bounds=[0, np.inf]))
+    u: Refinable = refinable(value=0.002)
+    v: Refinable = refinable(value=0.0, refine=False)
+    w: Refinable = refinable(value=0.0006, bounds=[0, np.inf])
 
     def calculate_peak_widths(self, peak_centres: np.ndarray) -> np.ndarray:
         fwhm = caglioti_fwhm(
@@ -225,11 +228,11 @@ class ExtendedCaglioti(IRF):
 
     # FWHM^2 = u tan^2 + v tan + w + x sec + y cos (of theta). As for Cagloti,
     # only the total must be >= 0, which extended_caglioti_fwhm enforces
-    u: float | Parameter = Field(default=Parameter(value=0.002))
-    v: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    w: float | Parameter = Field(default=Parameter(value=0.0006, bounds=[0, np.inf]))
-    x: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    y: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
+    u: Refinable = refinable(value=0.002)
+    v: Refinable = refinable(value=0.0, refine=False)
+    w: Refinable = refinable(value=0.0006, bounds=[0, np.inf])
+    x: Refinable = refinable(value=0.0, refine=False)
+    y: Refinable = refinable(value=0.0, refine=False)
 
     def calculate_peak_widths(self, peak_centres: np.ndarray) -> np.ndarray:
         fwhm = extended_caglioti_fwhm(
@@ -282,19 +285,28 @@ class ThompsonCoxHastingsWidths(IRF):
     # Gaussian FWHM^2 = u tan^2(theta) + v tan(theta) + w (Caglioti). u and v
     # can be negative (v usually is); only the total must be >= 0, which
     # caglioti_fwhm enforces. w is the width^2 as theta -> 0, so is >= 0
-    u: float | Parameter = Field(default=Parameter(value=0.002))
-    v: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    w: float | Parameter = Field(default=Parameter(value=0.0006, bounds=[0, np.inf]))
+    u: Refinable = refinable(value=0.002)
+    v: Refinable = refinable(value=0.0, refine=False)
+    w: Refinable = refinable(value=0.0006, bounds=[0, np.inf])
 
     # Lorentzian FWHM = x / cos(theta) + y tan(theta): size and strain
     # broadening, each of which can only add width
-    x: float | Parameter = Field(default=Parameter(value=0.003, bounds=[0, np.inf]))
-    y: float | Parameter = Field(default=Parameter(value=0.01, bounds=[0, np.inf]))
+    x: Refinable = refinable(value=0.003, bounds=[0, np.inf])
+    y: Refinable = refinable(value=0.01, bounds=[0, np.inf])
 
-    def calculate_peak_widths(self, peak_centres: np.ndarray):
-        """FWHM and Lorentzian fraction eta of each peak"""
+    def calculate_peak_widths(
+        self,
+        peak_centres: np.ndarray,
+        *,
+        gaussian: np.ndarray | float = 0.0,
+        lorentzian: np.ndarray | float = 0.0,
+    ):
+        """FWHM and Lorentzian fraction eta of each peak. gaussian and
+        lorentzian are sample broadening (FWHM) added to the instrument's"""
         hg = caglioti_fwhm(peak_centres, float(self.u), float(self.v), float(self.w))
         hl = lorentzian_fwhm(peak_centres, float(self.x), float(self.y))
+        hg = np.hypot(hg, gaussian)
+        hl = hl + lorentzian
 
         fwhm = np.maximum(tchz_combine_fwhm(hg, hl), MIN_FWHM)
         eta = tchz_eta(hg, hl, fwhm)
@@ -310,18 +322,21 @@ class TCHZ(ThompsonCoxHastingsWidths):
 
     # asymmetry, see berar_baldinozzi_asymmetry. 0 is a symmetric peak; the
     # sign sets which side the tail is on, so they are unbounded
-    p1: float | Parameter = Field(default=Parameter(value=0.0))
-    p2: float | Parameter = Field(default=Parameter(value=0.0))
-    p3: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    p4: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
+    p1: Refinable = refinable(value=0.0)
+    p2: Refinable = refinable(value=0.0)
+    p3: Refinable = refinable(value=0.0, refine=False)
+    p4: Refinable = refinable(value=0.0, refine=False)
 
     def calculate_profile(
         self,
         x: np.ndarray,
         peak_centres: np.ndarray,
         peak_intensities: np.ndarray,
+        **broadening: np.ndarray,
     ) -> np.ndarray:
-        fwhm, eta = self.calculate_peak_widths(peak_centres)
+        """broadening: gaussian and/or lorentzian sample broadening, passed on
+        to calculate_peak_widths"""
+        fwhm, eta = self.calculate_peak_widths(peak_centres, **broadening)
         p1, p2, p3, p4 = (float(p) for p in (self.p1, self.p2, self.p3, self.p4))
         symmetric = p1 == p2 == p3 == p4 == 0
 
@@ -338,9 +353,90 @@ class TCHZ(ThompsonCoxHastingsWidths):
         )
 
 
-@cache
-def _gauss_legendre(n: int) -> tuple[np.ndarray, np.ndarray]:
-    return np.polynomial.legendre.leggauss(n)
+# Gauss-Legendre nodes and weights for n = 0..FCJ_MAX_POINTS points:
+# row n holds the n-point rule (padded with zeros), for the numba kernels
+FCJ_MIN_POINTS = 8
+FCJ_MAX_POINTS = 64
+
+
+def _gauss_legendre_table(max_points: int) -> tuple[np.ndarray, np.ndarray]:
+    nodes = np.zeros((max_points + 1, max_points))
+    weights = np.zeros((max_points + 1, max_points))
+    for n in range(1, max_points + 1):
+        nodes[n, :n], weights[n, :n] = np.polynomial.legendre.leggauss(n)
+    return nodes, weights
+
+
+_GL_NODES, _GL_WEIGHTS = _gauss_legendre_table(FCJ_MAX_POINTS)
+
+
+@njit(cache=True)
+def _fcj_quadrature(
+    two_theta: float,
+    fwhm: float,
+    s_l: float,
+    h_l: float,
+    gl_nodes: np.ndarray,
+    gl_weights: np.ndarray,
+    offsets: np.ndarray,
+    weights: np.ndarray,
+) -> int:
+    """Fill offsets[:n] and weights[:n] (see fcj_axial_divergence); returns n"""
+    # above 90 degrees the asymmetry mirrors to the high-angle side
+    if two_theta > 90.0:
+        effective_two_theta = 180.0 - two_theta
+        side = 1.0
+    else:
+        effective_two_theta = two_theta
+        side = -1.0
+
+    cos_2theta = math.cos(math.radians(effective_two_theta))
+    cos_two_phi_min = min(cos_2theta * math.sqrt(1.0 + (h_l + s_l) ** 2), 1.0)
+    max_offset = effective_two_theta - math.degrees(math.acos(cos_two_phi_min))
+
+    if s_l + h_l <= 0.0 or max_offset < 1e-3 * fwhm:
+        offsets[0] = 0.0
+        weights[0] = 1.0
+        return 1
+
+    # enough points to sample the spread finely compared with the peak width
+    n = int(
+        min(
+            max(math.ceil(4.0 * max_offset / fwhm) + 4.0, FCJ_MIN_POINTS),
+            FCJ_MAX_POINTS,
+        )
+    )
+
+    root = math.sqrt(max_offset)
+    smaller = min(s_l, h_l)
+    inflection = abs(h_l - s_l)
+    total = 0.0
+
+    for k in range(n):
+        u = root * (gl_nodes[n, k] + 1.0) / 2.0
+        du = root / 2.0 * gl_weights[n, k]
+        offset = u * u
+        cos_2phi = math.cos(math.radians(effective_two_theta - offset))
+
+        # h: the height (over L) on the detector that scatters at 2phi
+        h = math.sqrt(max(cos_2phi * cos_2phi / (cos_2theta * cos_2theta) - 1.0, 0.0))
+
+        # FCJ eq. 7, divided by min(H, S): 2 near the Bragg angle, falling to 0
+        # at 2phi_min. With S or H = 0 the first region is empty
+        if h > inflection:
+            weight = (h_l + s_l - h) / smaller if smaller > 0.0 else 0.0
+        else:
+            weight = 2.0
+        weight = max(weight, 0.0) / (h * cos_2phi)
+
+        offsets[k] = side * offset
+        weights[k] = weight * 2.0 * u * du  # d(offset) = 2u du
+        total += weights[k]
+
+    for k in range(n):
+        weights[k] /= total
+
+    return n
 
 
 def fcj_axial_divergence(
@@ -359,47 +455,84 @@ def fcj_axial_divergence(
     The FCJ weight has an integrable 1 / sqrt singularity at the Bragg angle;
     integrating over u, with offset = u^2, removes it, so Gauss-Legendre
     quadrature in u converges quickly."""
-    # above 90 degrees the asymmetry mirrors to the high-angle side
-    if two_theta > 90:
-        effective_two_theta, side = 180.0 - two_theta, 1.0
-    else:
-        effective_two_theta, side = two_theta, -1.0
+    offsets = np.empty(FCJ_MAX_POINTS)
+    weights = np.empty(FCJ_MAX_POINTS)
+    n = _fcj_quadrature(
+        float(two_theta),
+        float(fwhm),
+        float(s_l),
+        float(h_l),
+        _GL_NODES,
+        _GL_WEIGHTS,
+        offsets,
+        weights,
+    )
+    return offsets[:n].copy(), weights[:n].copy()
 
-    cos_2theta = np.cos(np.radians(effective_two_theta))
 
-    def two_phi_where(cos_scale: float) -> float:
-        return float(np.degrees(np.arccos(min(cos_2theta * cos_scale, 1.0))))
+@njit(cache=True)
+def _fcj_pseudo_voigt_profile(
+    x: np.ndarray,
+    peak_centres: np.ndarray,
+    peak_intensities: np.ndarray,
+    fwhm: np.ndarray,
+    eta: np.ndarray,
+    s_l: float,
+    h_l: float,
+    wdt: float,
+    gl_nodes: np.ndarray,
+    gl_weights: np.ndarray,
+) -> np.ndarray:
+    """Sum of pseudo-Voigt peaks, each convolved with its FCJ quadrature and
+    calculated within wdt * fwhm of the spread (x must be sorted)"""
+    y = np.zeros(x.shape[0])
+    offsets = np.empty(FCJ_MAX_POINTS)
+    weights = np.empty(FCJ_MAX_POINTS)
+    gaussian_sigma_per_fwhm = 1.0 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
 
-    two_phi_min = two_phi_where(np.sqrt(1 + (h_l + s_l) ** 2))
-    max_offset = effective_two_theta - two_phi_min
+    for i in range(peak_centres.shape[0]):
+        centre = peak_centres[i]
+        width = fwhm[i]
+        n = _fcj_quadrature(
+            centre, width, s_l, h_l, gl_nodes, gl_weights, offsets, weights
+        )
 
-    if s_l + h_l <= 0 or max_offset < 1e-3 * fwhm:
-        return np.zeros(1), np.ones(1)
+        lowest = offsets[0]
+        highest = offsets[0]
+        for k in range(1, n):
+            lowest = min(lowest, offsets[k])
+            highest = max(highest, offsets[k])
 
-    # enough points to sample the spread finely compared with the peak width
-    n = int(np.clip(np.ceil(4 * max_offset / fwhm) + 4, 8, 64))
-    nodes, node_weights = _gauss_legendre(n)
+        start = np.searchsorted(x, centre + lowest - wdt * width)
+        end = np.searchsorted(x, centre + highest + wdt * width, side="right")
+        if end <= start:
+            continue
 
-    u = np.sqrt(max_offset) * (nodes + 1) / 2
-    du = np.sqrt(max_offset) / 2 * node_weights
-    offset = u**2
-    cos_2phi = np.cos(np.radians(effective_two_theta - offset))
+        # unit-area pseudo-Voigt: eta * Lorentzian + (1 - eta) * Gaussian
+        lorentzian_fraction = eta[i]
+        gamma = width / 2.0
+        lorentzian_scale = lorentzian_fraction * gamma / math.pi
+        sigma = width * gaussian_sigma_per_fwhm
+        gaussian_scale = (1.0 - lorentzian_fraction) / (
+            sigma * math.sqrt(2.0 * math.pi)
+        )
+        inverse_two_sigma_squared = 1.0 / (2.0 * sigma * sigma)
+        gamma_squared = gamma * gamma
+        intensity = peak_intensities[i]
 
-    # h: the height (over L) on the detector that scatters at 2phi
-    h = np.sqrt(np.maximum(cos_2phi**2 / cos_2theta**2 - 1, 0))
+        for j in range(start, end):
+            dx = x[j] - centre
+            total = 0.0
+            for k in range(n):
+                d = dx - offsets[k]
+                d_squared = d * d
+                total += weights[k] * (
+                    lorentzian_scale / (d_squared + gamma_squared)
+                    + gaussian_scale * math.exp(-d_squared * inverse_two_sigma_squared)
+                )
+            y[j] += intensity * total
 
-    # FCJ eq. 7, divided by min(H, S): 2 near the Bragg angle, falling to 0
-    # at 2phi_min. With S or H = 0 the first region is empty
-    smaller = min(s_l, h_l)
-    beyond_inflection = h > abs(h_l - s_l)
-    if smaller > 0:
-        weight = np.where(beyond_inflection, (h_l + s_l - h) / smaller, 2.0)
-    else:
-        weight = np.where(beyond_inflection, 0.0, 2.0)
-    weight = np.maximum(weight, 0.0) / (h * cos_2phi)
-
-    weights = weight * 2 * u * du  # d(offset) = 2u du
-    return side * offset, weights / np.sum(weights)
+    return y
 
 
 class FCJPseudoVoigt(ThompsonCoxHastingsWidths):
@@ -411,39 +544,38 @@ class FCJPseudoVoigt(ThompsonCoxHastingsWidths):
     # sample and detector half-heights over the diffractometer radius. They
     # set the axial divergence: 0 is a symmetric peak. Strongly correlated
     # with each other, so h_l is fixed by default
-    s_l: float | Parameter = Field(default=Parameter(value=0.005, bounds=[0, np.inf]))
-    h_l: float | Parameter = Field(
-        default=Parameter(value=0.005, refine=False, bounds=[0, np.inf])
-    )
+    s_l: Refinable = refinable(value=0.005, bounds=[0, np.inf])
+    h_l: Refinable = refinable(value=0.005, refine=False, bounds=[0, np.inf])
+    # h_l / s_l, in [0, 1], when both heights are refined: unused (None) unless
+    # ReitveldRefinement.refine_axial_heights constrains h_l = s_l * h_l_ratio.
+    # The profile is the same with s_l and h_l swapped, so the data cannot say
+    # which height is which; keeping h_l <= s_l stops the refinement wandering
+    # between the two equivalent solutions
+    h_l_ratio: Parameter | None = None
 
     def calculate_profile(
         self,
         x: np.ndarray,
         peak_centres: np.ndarray,
         peak_intensities: np.ndarray,
+        **broadening: np.ndarray,
     ) -> np.ndarray:
-        fwhm, eta = self.calculate_peak_widths(peak_centres)
-        s_l, h_l = float(self.s_l), float(self.h_l)
-        wdt = float(self.wdt)
+        """broadening: gaussian and/or lorentzian sample broadening, passed on
+        to calculate_peak_widths"""
+        fwhm, eta = self.calculate_peak_widths(peak_centres, **broadening)
 
-        y = np.zeros_like(x, dtype=float)
-
-        for i, centre in enumerate(peak_centres):
-            offsets, weights = fcj_axial_divergence(centre, fwhm[i], s_l, h_l)
-
-            start = np.searchsorted(x, centre + offsets.min() - wdt * fwhm[i])
-            end = np.searchsorted(
-                x, centre + offsets.max() + wdt * fwhm[i], side="right"
-            )
-            if end <= start:
-                continue
-
-            dx = x[start:end] - centre
-            # the symmetric peak at each offset, weighted: (n_offsets, n_x)
-            peaks = pseudo_voigt_shape(dx[None, :] - offsets[:, None], fwhm[i], eta[i])
-            y[start:end] += peak_intensities[i] * (weights @ peaks)
-
-        return y
+        return _fcj_pseudo_voigt_profile(
+            np.ascontiguousarray(x, dtype=float),
+            np.ascontiguousarray(peak_centres, dtype=float),
+            np.ascontiguousarray(peak_intensities, dtype=float),
+            np.ascontiguousarray(fwhm, dtype=float),
+            np.ascontiguousarray(eta, dtype=float),
+            float(self.s_l),
+            float(self.h_l),
+            float(self.wdt),
+            _GL_NODES,
+            _GL_WEIGHTS,
+        )
 
 
 # the Pearson VII tails only have a finite area for m > 0.5
@@ -470,15 +602,15 @@ class ModifiedPearsonVII(IRF):
     irf_type: Literal["MPV"] = "MPV"
 
     # Caglioti width, as for Cagloti
-    u: float | Parameter = Field(default=Parameter(value=0.002))
-    v: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    w: float | Parameter = Field(default=Parameter(value=0.0006, bounds=[0, np.inf]))
+    u: Refinable = refinable(value=0.002)
+    v: Refinable = refinable(value=0.0, refine=False)
+    w: Refinable = refinable(value=0.0006, bounds=[0, np.inf])
 
     # shape exponent. Like u and v, m1 and m2 can be negative: only the total
     # must be > 0.5, which calculate_exponents enforces
-    m0: float | Parameter = Field(default=Parameter(value=1.5))
-    m1: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
-    m2: float | Parameter = Field(default=Parameter(value=0.0, refine=False))
+    m0: Refinable = refinable(value=1.5)
+    m1: Refinable = refinable(value=0.0, refine=False)
+    m2: Refinable = refinable(value=0.0, refine=False)
 
     def calculate_peak_widths(self, peak_centres: np.ndarray) -> np.ndarray:
         fwhm = caglioti_fwhm(peak_centres, float(self.u), float(self.v), float(self.w))
@@ -508,7 +640,5 @@ class ModifiedPearsonVII(IRF):
         )
 
 
-IntrumentResolutionFunction = Annotated[
-    Cagloti | ExtendedCaglioti | TCHZ | FCJPseudoVoigt | ModifiedPearsonVII,
-    Field(discriminator="irf_type"),
-]
+# any IRF, your own included (see Component)
+IntrumentResolutionFunction = Annotated[IRF, ComponentOf(IRF)]

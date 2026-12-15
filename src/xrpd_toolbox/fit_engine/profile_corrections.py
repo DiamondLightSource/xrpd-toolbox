@@ -9,18 +9,26 @@ the corrected reflections.
 
 To add a new kind of correction, subclass ProfileCorrection and override
 correct_intensities / correct_positions (for per-reflection corrections) or
-apply (to change anything else in the Profile). Give it a unique
-correction_type and add it to ProfileCorrectionType, so saved refinements
-load back as the right class.
+apply (to change anything else in the Profile). Its Refinable fields are
+refined like any other parameter, and it is saved and loaded like the
+built-in corrections (see Component), eg.
+
+    class SurfaceRoughness(ProfileCorrection):
+        p: Refinable = refinable(value=0.1, bounds=[0, 1])
+        q: Refinable = refinable(value=1.0)
+
+        def correct_intensities(self, two_theta, intensities):
+            s = np.sin(np.radians(two_theta / 2))
+            p, q = float(self.p), float(self.q)
+            return intensities * (1 - p * (np.exp(-q / s) - np.exp(-q)))
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 import numpy as np
-from pydantic import Field
 
-from xrpd_toolbox.core import Parameter
-from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
+from xrpd_toolbox.core import Refinable, refinable
+from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
 from xrpd_toolbox.fit_engine.intensity_corrections import (
     capillary_absorption,
     polarisation_factor,
@@ -28,13 +36,16 @@ from xrpd_toolbox.fit_engine.intensity_corrections import (
 from xrpd_toolbox.fit_engine.profile import Profile
 
 
-class ProfileCorrection(RefinementBaseModel):
-    """Modifies a Profile before its peaks are calculated.
+class ProfileCorrection(Component):
+    """Modifies a Profile before its peaks are calculated. Subclass it for your
+    own (see the module docstring).
 
     apply(profile) calls correct_intensities and correct_positions for every
     phase; each leaves the reflections unchanged unless overridden. two_theta
     is the Bragg angle of each reflection, in degrees (so corrections don't
     depend on each other's shifts)."""
+
+    type_field: ClassVar[str] = "correction_type"
 
     def apply(self, profile: Profile) -> None:
         """Correct the profile's reflections in place"""
@@ -69,7 +80,7 @@ class Polarisation(ProfileCorrection):
 
     correction_type: Literal["polarisation"] = "polarisation"
 
-    fraction: float | Parameter = Parameter(value=0.95, refine=False, bounds=[0, 1])
+    fraction: Refinable = refinable(value=0.95, refine=False, bounds=[0, 1])
 
     def correct_intensities(
         self, two_theta: np.ndarray, intensities: np.ndarray
@@ -86,7 +97,7 @@ class CapillaryAbsorption(ProfileCorrection):
 
     correction_type: Literal["capillary_absorption"] = "capillary_absorption"
 
-    mu_r: float | Parameter = Parameter(value=0, refine=False, bounds=[0, 1.5])
+    mu_r: Refinable = refinable(value=0, refine=False, bounds=[0, 1.5])
 
     def correct_intensities(
         self, two_theta: np.ndarray, intensities: np.ndarray
@@ -108,8 +119,8 @@ class SampleDisplacement(ProfileCorrection):
 
     correction_type: Literal["sample_displacement"] = "sample_displacement"
 
-    perpendicular: float | Parameter = Parameter(value=0)
-    parallel: float | Parameter = Parameter(value=0)
+    perpendicular: Refinable = refinable(value=0)
+    parallel: Refinable = refinable(value=0)
 
     def correct_positions(self, two_theta: np.ndarray) -> np.ndarray:
         two_theta_radians = np.radians(two_theta)
@@ -118,7 +129,58 @@ class SampleDisplacement(ProfileCorrection):
         ) * np.sin(two_theta_radians)
 
 
-ProfileCorrectionType = Annotated[
-    Polarisation | CapillaryAbsorption | SampleDisplacement,
-    Field(discriminator="correction_type"),
-]
+class SystematicShifts(ProfileCorrection):
+    """Constant wavelength 2theta aberrations (degrees), as FullProf's SyCos
+    and SySin:
+
+        shift = sycos * cos(theta) + sysin * sin(2 theta)
+
+    sycos is mostly the sample displacement of a flat plate (Bragg-Brentano),
+    sysin its transparency. Strongly correlated with the zero offset."""
+
+    correction_type: Literal["systematic_shifts"] = "systematic_shifts"
+
+    sycos: Refinable = refinable(value=0)
+    sysin: Refinable = refinable(value=0)
+
+    def correct_positions(self, two_theta: np.ndarray) -> np.ndarray:
+        theta = np.radians(two_theta / 2)
+        return float(self.sycos) * np.cos(theta) + float(self.sysin) * np.sin(2 * theta)
+
+
+class Microstructure(ProfileCorrection):
+    """Sample broadening from the crystallite size and microstrain, added to
+    the IRF's widths (FWHM, degrees 2theta):
+
+        size:   Lorentzian, K lambda / (size cos(theta))   (Scherrer)
+        strain: Gaussian, 4 strain tan(theta)
+
+    size is the crystallite size in nm, strain the (dimensionless) microstrain.
+    Needs an IRF with Thompson-Cox-Hastings widths (eg. TCHZ, FCJ), whose x and
+    y (and u) are then the instrument's alone: fix them, eg. from a standard."""
+
+    correction_type: Literal["microstructure"] = "microstructure"
+
+    size: Refinable = refinable(value=1000, bounds=[1, np.inf])
+    # not 0, where the Gaussian width doesn't change with it
+    strain: Refinable = refinable(value=1e-4, bounds=[0, np.inf])
+    scherrer_constant: float = 0.9
+
+    def apply(self, profile: Profile) -> None:
+        if profile.wavelength is None:
+            raise ValueError("Microstructure needs the profile's wavelength")
+        size_angstrom = 10 * float(self.size)
+        for phase in profile.phases:
+            theta = np.radians(phase.bragg_two_theta / 2)
+            phase.broaden(
+                gaussian=np.degrees(4 * float(self.strain) * np.tan(theta)),
+                lorentzian=np.degrees(
+                    self.scherrer_constant
+                    * profile.wavelength
+                    / (size_angstrom * np.cos(theta))
+                ),
+            )
+
+
+# any ProfileCorrection, your own included (see Component)
+ProfileCorrectionType = Annotated[ProfileCorrection, ComponentOf(ProfileCorrection)]

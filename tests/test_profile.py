@@ -185,14 +185,7 @@ def test_merged_structure_factor_is_the_rms_of_overlapping_reflections():
     assert reflections.multiplicities[i] == 6 + 24
 
     # |F| of each reflection in the peak, from scratch
-    from xrpd_toolbox.fit_engine.crystal_structure import (
-        apply_symmetry_operations_to_atoms,
-    )
-
-    rotations, translations = structure.get_symmetry_operations()
-    positions, occupancies, b_iso, elements = apply_symmetry_operations_to_atoms(
-        structure.atoms, rotations, translations
-    )
+    positions, occupancies, b_iso, elements = structure.expanded_atoms()
     q = np.linalg.norm(hkl @ structure.reciprocal_lattice_matrix(), axis=1)
     f = np.abs(
         calculate_structure_factor(
@@ -256,9 +249,9 @@ def test_refine_can_leave_the_final_plot_open_without_blocking(monkeypatch, bloc
 
     model = make_model()
     model.refine_none()
-    model.phases[0].get_param_by_path("scale").refine = True
+    model.refine_parameters(model.phases[0].scale)
 
-    model.refine(plot=True, block=block, verbose=False, max_nfev=5)
+    model.refine_model(plot=True, block=block, verbose=False, max_nfev=5)
 
     if block:
         assert shows == [{}]

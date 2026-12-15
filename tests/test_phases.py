@@ -3,7 +3,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import Parameter, ParameterArray
+from xrpd_toolbox.core import Parameter
+from xrpd_toolbox.fit_engine.atom import Atom
 from xrpd_toolbox.fit_engine.crystal_structure import Phase, Phases
 from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
 
@@ -48,10 +49,13 @@ def test_refine_none_and_refine_all_act_on_every_phase():
     phases.refine_none()
     assert all(phase.get_refinement_parameters() == {} for phase in phases)
 
-    phases.refine_none(keep_refined=["scale"])
+    for phase in phases:
+        phase.refine_parameters(phase.scale)
     assert all(set(phase.get_refinement_parameters()) == {"scale"} for phase in phases)
 
-    phases.refine_all(keep_fixed=["scale"])
+    phases.refine_all()
+    for phase in phases:
+        phase.fix_parameters(phase.scale)
     for phase in phases:
         refined = phase.get_refinement_parameters()
         assert "scale" not in refined
@@ -60,7 +64,10 @@ def test_refine_none_and_refine_all_act_on_every_phase():
 
 def test_parameter_paths_index_the_phases_directly():
     sample = Sample(phases=Phases.from_cif(SI, CEO2))
-    sample.phases.refine_none(keep_refined=["scale", "a"])
+    sample.refine_only(
+        sample.phases.scales,
+        [phase.structure.lattice.a for phase in sample.phases],
+    )
 
     assert set(sample.get_refinement_parameters()) == {
         "phases[0].scale",
@@ -68,7 +75,7 @@ def test_parameter_paths_index_the_phases_directly():
         "phases[1].scale",
         "phases[1].structure.lattice.a",
     }
-    assert sample.get_param_by_path("phases[1].scale") is (sample.phases[1].scale)
+    assert sample.resolve_path("phases[1].scale") is sample.phases[1].scale
 
 
 def test_add_cif_and_get_phase_by_name_or_index():
@@ -124,19 +131,18 @@ def test_cell_mass_is_z_times_formula_mass(cif, z_times_m):
 def test_cell_mass_follows_occupancy():
     phase = Phase.from_cif(SI)
     full = phase.structure.cell_mass
-    phase.structure.atoms.occupancies = phase.structure.atoms.occupancies * 0.5
+    phase.structure.atoms[0].occupancy.value *= 0.5
     assert phase.structure.cell_mass == pytest.approx(full / 2)
 
 
 def test_mixed_occupancy_site_keeps_both_elements():
     """Two elements sharing a site must both be in the expanded cell"""
     structure = Phase.from_cif(SI).structure
-    atoms = structure.atoms
-    atoms.labels = np.array(["Si1", "Ge1"])
-    atoms.elements = np.array(["Si", "Ge"])
-    atoms.xyz = np.vstack([atoms.xyz, atoms.xyz])
-    atoms.b_iso = ParameterArray.from_array(np.concatenate([atoms.b_iso, atoms.b_iso]))
-    atoms.occupancies = np.array([0.5, 0.5])
+    silicon = structure.atoms[0]
+    silicon.occupancy = 0.5
+    x, y, z = silicon.xyz
+    germanium = Atom(label="Ge1", element="Ge", x=x, y=y, z=z, occupancy=0.5)
+    structure.atoms.append(germanium)
 
     assert structure.cell_mass == pytest.approx(8 * 0.5 * (28.0855 + 72.630), rel=1e-3)
 

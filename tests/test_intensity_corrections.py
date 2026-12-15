@@ -133,30 +133,35 @@ def test_displacement_shifts_peaks_by_cos_and_sin_two_theta():
 
 
 def test_new_parameters_are_fixed_by_default_and_can_be_refined():
-    model = make_model(corrections=[Polarisation(), CapillaryAbsorption()])
+    polarisation, absorption = Polarisation(), CapillaryAbsorption()
+    model = make_model(corrections=[polarisation, absorption])
     names = [
         "corrections[0].fraction",
         "corrections[1].mu_r",
-        "phases[0].structure.atoms.b_iso[0]",
+        "phases[0].structure.atoms[0].b_iso",
     ]
     refined = model.get_refinement_parameters()
     for name in names:
         assert name not in refined
-        model.get_param_by_path(name).refine = True
+    model.refine_parameters(
+        polarisation.fraction,
+        absorption.mu_r,
+        model.phases[0].structure.atoms[0].b_iso,
+    )
 
     assert set(names) <= set(model.get_refinement_parameters())
 
 
 def test_b_iso_is_a_non_negative_parameter_that_survives_save_and_load(tmp_path):
     model = make_model()
-    b_iso = model.phases[0].structure.atoms.b_iso[0]
+    b_iso = model.phases[0].structure.atoms[0].b_iso
     assert b_iso.bounds == [0, np.inf]
     b_iso.value = 0.47
     b_iso.refine = True
 
     saved = tmp_path / "model.yaml"
     model.save(saved)
-    reloaded = ReitveldRefinement.load(saved).phases[0].structure.atoms.b_iso[0]
+    reloaded = ReitveldRefinement.load(saved).phases[0].structure.atoms[0].b_iso
 
     assert reloaded.value == pytest.approx(0.47)
     assert reloaded.refine is True
@@ -168,7 +173,7 @@ def test_b_iso_lowers_high_angle_intensities():
     atoms = model.phases[0].structure.atoms
 
     def intensities(b):
-        atoms.b_iso[0].value = b
+        atoms[0].b_iso.value = b
         return model.phases[0].structure.calculate_reflections(0.8).intensities
 
     ratio = intensities(1.0) / intensities(0.0)

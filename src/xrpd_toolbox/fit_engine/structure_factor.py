@@ -1,7 +1,9 @@
 """Scattering from the atoms in the unit cell: atomic form factors,
 Debye-Waller (thermal) factors and the structure factor F(hkl)."""
 
+import re
 from collections.abc import Collection, Sequence
+from functools import lru_cache
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -13,15 +15,38 @@ from xrpd_toolbox.utils.unit_conversion import (
 )
 
 
-def calculate_form_factor(elements: Collection[str], s: np.ndarray) -> np.ndarray:
-    params = np.asarray([X_RAY_FORM_FACTORS[el] for el in elements])
+def _form_factor(element: str) -> list[float]:
+    """Cromer-Mann coefficients of an element or ion (eg. "O2-"); for an ion
+    not in the tables, eg. "C4+", the neutral atom's"""
+    if element in X_RAY_FORM_FACTORS:
+        return X_RAY_FORM_FACTORS[element]
+    match = re.match(r"[A-Z][a-z]?", element)
+    if match is None or match.group(0) not in X_RAY_FORM_FACTORS:
+        raise KeyError(f"No X-ray form factor for {element!r}")
+    return X_RAY_FORM_FACTORS[match.group(0)]
+
+
+@lru_cache(maxsize=256)
+def _form_factor_coefficients(
+    elements: tuple[str, ...],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Cromer-Mann a (n_atoms, 5), c (n_atoms,), b (n_atoms, 5): constants of
+    the elements, so looked up once (read-only)"""
+    params = np.asarray([_form_factor(el) for el in elements], dtype=float)
 
     if params.shape[0] != len(elements):
         raise ValueError("Element form factor parameters not found for all elements")
 
-    a = params[:, 0:5]  # (n_atoms, 5)
-    c = params[:, 5]  # (n_atoms,)
-    b = params[:, 6:11]  # (n_atoms, 5)
+    a = params[:, 0:5]
+    c = params[:, 5]
+    b = params[:, 6:11]
+    for array in (a, c, b):
+        array.setflags(write=False)
+    return a, c, b
+
+
+def calculate_form_factor(elements: Collection[str], s: np.ndarray) -> np.ndarray:
+    a, c, b = _form_factor_coefficients(tuple(str(el) for el in elements))
 
     s2 = s**2  # (s,)
 
@@ -33,10 +58,46 @@ def calculate_form_factor(elements: Collection[str], s: np.ndarray) -> np.ndarra
 
 
 # @njit()
-def calculate_debye_waller_factor(b_iso: np.ndarray, s: np.ndarray):
-    """s is scattering vector in radians"""
-    # (n_hkl, n_atoms)
+def calculate_debye_waller_factor(
+    b_iso: np.ndarray, s: np.ndarray, hkl: np.ndarray | None = None
+) -> np.ndarray:
+    """exp(-B s^2) per (reflection, atom), s = sin(theta) / lambda.
+
+    b_iso may instead be a beta tensor per atom, (n_atoms, 3, 3): then the
+    factor is exp(-h^T beta h) (needs hkl), see displacement_tensors"""
+    b_iso = np.asarray(b_iso, dtype=float)
+    if b_iso.ndim == 3:
+        if hkl is None:
+            raise ValueError("Anisotropic displacement needs the hkl")
+        return np.exp(-np.einsum("hi,aij,hj->ha", hkl, b_iso, hkl, optimize=True))
     return np.exp(-np.outer(s**2, b_iso))
+
+
+def displacement_tensors(
+    b_iso: np.ndarray, u_aniso: np.ndarray, reciprocal_lattice_matrix: np.ndarray
+) -> np.ndarray:
+    """beta (n_atoms, 3, 3) with exp(-h^T beta h) the Debye-Waller factor of
+    B_iso and U (U11, U22, U33, U12, U13, U23 per atom, cif convention):
+
+        beta = B G* / 4 + 2 pi^2 N U N
+
+    G* is the reciprocal metric tensor and N = diag(a*, b*, c*).
+    reciprocal_lattice_matrix has rows 2 pi a*, 2 pi b*, 2 pi c*."""
+    reciprocal = np.asarray(reciprocal_lattice_matrix) / (2 * np.pi)
+    metric = reciprocal @ reciprocal.T
+    n = np.diag(np.linalg.norm(reciprocal, axis=1))
+    u = np.asarray(u_aniso, dtype=float).reshape(-1, 6)
+    i, j = SYMMETRIC_INDICES
+    u_matrix = np.zeros((len(u), 3, 3))
+    u_matrix[:, i, j] = u
+    u_matrix[:, j, i] = u
+    return np.asarray(b_iso, dtype=float)[:, None, None] * metric / 4 + (
+        2 * np.pi**2 * n @ u_matrix @ n
+    )
+
+
+# the (row, column) of U11, U22, U33, U12, U13, U23
+SYMMETRIC_INDICES = (np.array([0, 1, 2, 0, 0, 1]), np.array([0, 1, 2, 1, 2, 2]))
 
 
 def calculate_structure_factor(
@@ -51,7 +112,7 @@ def calculate_structure_factor(
 
     s = q_space_to_s(q)
     ff = calculate_form_factor(elements, s)  # (n_hkl, n_atoms)
-    dw = calculate_debye_waller_factor(b_iso, s)  # (n_hkl, n_atoms)
+    dw = calculate_debye_waller_factor(b_iso, s, hkl)  # (n_hkl, n_atoms)
 
     f_hkl = np.sum(
         occupancy * ff * dw * np.exp(phase),

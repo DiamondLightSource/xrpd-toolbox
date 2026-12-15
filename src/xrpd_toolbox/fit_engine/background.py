@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 import numpy as np
 from pydantic import Field
@@ -8,14 +8,20 @@ from pydantic import Field
 from xrpd_toolbox.core import (
     Parameter,
     ParameterArray,
+    Refinable,
+    RefinableArray,
     SerialisableNDArray,
+    refinable,
 )
-from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
+from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
 
 
 # TODO: Should we store x here too?; If so store it as private
-class Background(RefinementBaseModel):
-    """This describes the background of a profile"""
+class Background(Component):
+    """This describes the background of a profile. Subclass it for your own
+    (see Component)."""
+
+    type_field: ClassVar[str] = "background_type"
 
     # _x: np.ndarray
 
@@ -45,7 +51,7 @@ class ConstantBackground(Background):
     """This describes a constant background"""
 
     background_type: Literal["ConstantBackground"] = "ConstantBackground"
-    value: float | Parameter = Parameter(value=0)
+    value: Refinable = refinable(value=0)
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return np.full_like(x, self.value)
@@ -68,8 +74,8 @@ class ConstantBackground(Background):
 class LinearBackground(Background):
     background_type: Literal["LinearBackground"] = "LinearBackground"
 
-    slope: float | Parameter = Parameter(value=0)
-    intercept: float | Parameter = Parameter(value=0)
+    slope: Refinable = refinable(value=0)
+    intercept: Refinable = refinable(value=0)
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return float(self.slope) * x + float(self.intercept)
@@ -106,9 +112,7 @@ class ChebyshevBackground(Background):
 
     background_type: Literal["ChebyshevBackground"] = "ChebyshevBackground"
 
-    coefficients: (
-        ParameterArray | SerialisableNDArray
-    )  # coefficients of the Chebyshev polynomial
+    coefficients: RefinableArray  # coefficients of the Chebyshev polynomial
     x_min: float | None = None
     x_max: float | None = None
 
@@ -123,18 +127,10 @@ class ChebyshevBackground(Background):
         )
 
     def add_coefficient(self, new_value: int | float = 0, refine: bool = True):
-        if isinstance(self.coefficients, ParameterArray):
-            self.coefficients = ParameterArray(
-                parameter_array=[
-                    *self.coefficients.parameter_array,
-                    Parameter(value=new_value, refine=refine),
-                ]
-            )
-        else:
-            self.coefficients = np.append(self.coefficients, new_value)
+        self.coefficients.append(new_value, refine=refine)
 
     def remove_coefficient(self):
-        self.coefficients = self.coefficients[0:-1]  # type: ignore - mypy is just being stupid here
+        self.coefficients = self.coefficients[0:-1]
 
     @classmethod
     def estimate(
@@ -189,7 +185,7 @@ class LinearInterpolationBackground(Background):
     )
 
     x_sample: SerialisableNDArray = Field(repr=False)
-    y_sample: SerialisableNDArray | list[Parameter] | ParameterArray = Field(repr=False)
+    y_sample: RefinableArray = Field(repr=False)
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return np.interp(x, self.x_sample, self.y_sample)
@@ -228,8 +224,8 @@ class SplitBackground(Background):
 
     background_type: Literal["SplitBackground"] = "SplitBackground"
     split_index: int
-    value1: float | Parameter
-    value2: float | Parameter
+    value1: Refinable
+    value2: Refinable
 
     @classmethod
     def estimate(
@@ -282,11 +278,5 @@ class SplitBackground(Background):
         return bg
 
 
-BackgroundType = Annotated[
-    ConstantBackground
-    | LinearBackground
-    | LinearInterpolationBackground
-    | ChebyshevBackground
-    | SplitBackground,
-    Field(discriminator="background_type"),
-]
+# any Background, your own included (see Component)
+BackgroundType = Annotated[Background, ComponentOf(Background)]

@@ -9,18 +9,29 @@ from __future__ import annotations
 import math
 from abc import abstractmethod
 from collections.abc import Collection, Sequence
-from typing import Annotated, Literal, TypeAlias
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, TypeAlias, cast
 
 import numpy as np
 import peakutils
 from numba import njit
-from pydantic import Field
 from scipy.optimize import curve_fit
 from scipy.special import erf
 
-from xrpd_toolbox.core import Parameter, SerialisableNDArray
+from xrpd_toolbox.core import (
+    Parameter,
+    ParameterOrNumber,
+    Refinable,
+    RefinableAttribute,
+    RefinableField,
+    SerialisableNDArray,
+    refinable,
+)
 from xrpd_toolbox.fit_engine.background import Background
-from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
+from xrpd_toolbox.fit_engine.fitting_core import (
+    Component,
+    ComponentOf,
+    RefinementBaseModel,
+)
 
 IMPLEMENTED_PEAK_FUNCTONS: TypeAlias = Literal[
     "gaussian", "lorentzian", "pseudo_voigt", "tophat"
@@ -284,13 +295,14 @@ def closest_indices(arr1: np.ndarray, arr2: np.ndarray):
     return idx
 
 
-def peak_factory(peak_type: str):
+def peak_factory(peak_type: str) -> type[Peak]:
     """Return the peak model class for a given peak type name.
 
     Parameters
     ----------
     peak_type : str
-        Supported values: 'gaussian', 'lorentzian', 'pseudo_voigt', 'tophat'.
+        'gaussian', 'lorentzian', 'pseudo_voigt', 'tophat', or the type name
+        of your own Peak subclass.
 
     Returns
     -------
@@ -302,19 +314,13 @@ def peak_factory(peak_type: str):
     ValueError
         If `peak_type` is not in the implemented peak types.
     """
-    match peak_type:
-        case "gaussian":
-            return GaussianPeak
-        case "lorentzian":
-            return LorentzianPeak
-        case "pseudo_voigt":
-            return PseudoVoigtPeak
-        case "tophat":
-            return TopHatPeak
-        case _:
-            raise ValueError(
-                f"peak_type must be one of the following {IMPLEMENTED_PEAK_FUNCTONS}"
-            )
+    # every registered Peak, your own included (see Component)
+    peak_class = Peak.registry.get(peak_type)
+    if peak_class is None:
+        raise ValueError(
+            f"peak_type must be one of the following {sorted(Peak.registry)}"
+        )
+    return cast("type[Peak]", peak_class)
 
 
 def estimate_fwhm(
@@ -489,16 +495,26 @@ def find_and_fit_peaks(x: np.ndarray, y: np.ndarray, smoothing: int = 5) -> list
     return fitted_peaks
 
 
-class Peak(RefinementBaseModel):
+# a positive refinable value (a number given for it is bounded to [0, inf))
+if TYPE_CHECKING:
+    Positive = RefinableAttribute[Parameter, ParameterOrNumber]
+else:
+    Positive = Annotated[Parameter, RefinableField(bounds=(0.0, np.inf))]
+
+
+class Peak(Component):
     """Abstract base class for parameterised peak models.
 
     Peak subclasses provide analytic peak shapes and support refinement
-    through the shared parameter interface.
+    through the shared parameter interface. Subclass it for your own (see
+    Component).
     """
 
-    amplitude: Parameter | float = Field(gt=0)
-    centre: Parameter | float = Field()
-    fwhm: Parameter | float = Field(gt=0, default=Parameter(value=0.02))
+    type_field: ClassVar[str] = "peak_type"
+
+    amplitude: Positive
+    centre: Refinable
+    fwhm: Positive = refinable(value=0.02, bounds=[0, np.inf])
     normalised: bool = True  # if normalised the
 
     @abstractmethod
@@ -542,9 +558,8 @@ class PseudoVoigtPeak(Peak):
 
     peak_type: Literal["pseudo_voigt"] = "pseudo_voigt"
 
-    eta: Parameter | float | int = Field(
-        ge=0, le=1, default=0.5
-    )  # used for pseudo-voigt - mixing param
+    # used for pseudo-voigt - mixing param
+    eta: Refinable = refinable(value=0.5, refine=False, bounds=[0, 1])
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return pseudo_voigt(
@@ -562,9 +577,8 @@ class TopHatPeak(Peak):
 
     peak_type: Literal["tophat"] = "tophat"
 
-    epsilon: Parameter | float | int = Field(
-        ge=0, le=1, default=0.1
-    )  # used for tophat - smoothing
+    # used for tophat - smoothing
+    epsilon: Refinable = refinable(value=0.1, refine=False, bounds=[0, 1])
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return smooth_tophat(
@@ -696,16 +710,14 @@ def calculate_profile_parallel(
     return intensity
 
 
-PeakType = Annotated[
-    GaussianPeak | LorentzianPeak | PseudoVoigtPeak | TopHatPeak,
-    Field(discriminator="peak_type"),
-]
+# any Peak, your own included (see Component)
+PeakType = Annotated[Peak, ComponentOf(Peak)]
 
 
 class PeakProfile(RefinementBaseModel):
     """A profile made of a sum of peaks plus a background"""
 
-    phase_scale: int | float | Parameter = Parameter(value=1e-5, bounds=[0, np.inf])
+    phase_scale: Refinable = refinable(value=1e-5, bounds=[0, np.inf])
     x: SerialisableNDArray
     peaks: list[PeakType]
     background: np.ndarray | int | float | Background = 0.0

@@ -1,14 +1,28 @@
 from __future__ import annotations
 
+import ast
 import functools
 import json
 import math
+import operator
 import tomllib
-from collections.abc import Collection
-from numbers import Real
+from collections.abc import Callable, Collection, Iterator, Sequence
+from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from types import CodeType
-from typing import Annotated, Any, Literal, Self, TypeAlias, overload
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    ClassVar,
+    Generic,
+    Literal,
+    Self,
+    TypeAlias,
+    TypeVar,
+    overload,
+)
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -19,10 +33,12 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    GetCoreSchemaHandler,
     PlainSerializer,
-    model_serializer,
     model_validator,
 )
+from pydantic.fields import FieldInfo
+from pydantic_core import core_schema
 
 SUPPORTED_FILE_TYPES = [".json", ".toml", ".yaml"]
 
@@ -79,394 +95,972 @@ SAFE_GLOBALS["pow"] = safe_pow
 SAFE_GLOBALS["exp"] = safe_exp
 
 
+_ALLOWED_NODES = (
+    ast.Expression,
+    ast.BinOp,
+    ast.UnaryOp,
+    ast.Constant,
+    ast.Name,
+    ast.Load,
+    ast.Call,
+    ast.operator,
+    ast.unaryop,
+)
+
+
+class _PowToSafePow(ast.NodeTransformer):
+    """a ** b -> pow(a, b), so the operator is protected by safe_pow too"""
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        if isinstance(node.op, ast.Pow):
+            return ast.copy_location(
+                ast.Call(
+                    func=ast.Name(id="pow", ctx=ast.Load()),
+                    args=[node.left, node.right],
+                    keywords=[],
+                ),
+                node,
+            )
+        return node
+
+
 @functools.lru_cache(maxsize=4096)
 def _compile_expression(expr: str) -> CodeType:
-    """Validate and compile an expression once. Parameter expressions are
-    re-evaluated on every residual call during a refinement, so re-parsing the
-    string each time dominated the cost (~4.5 us vs ~0.1 us for the cached
-    code object)."""
+    """Validate and compile an expression once (constraints are evaluated
+    after every update in a refinement, re-parsing each time is slow).
 
-    # prevents access to sub classes that could be dangerous to introspection attack
-    if "__" in expr or "." in expr:
-        raise ValueError("Disallowed expression")
+    Only arithmetic on numbers and names, and calls to the functions in
+    SAFE_GLOBALS, are allowed - no attributes, subscripts, keywords etc."""
 
     # prevents stupidly long expression which might take forever to parse
     if len(expr) > 200:
         raise ValueError("Expression too long")
 
-    return compile(expr, "<parameter expression>", "eval")
+    # prevents access to dunder attributes/names
+    if "__" in expr:
+        raise ValueError("Disallowed expression")
+
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as error:
+        raise ValueError(f"Invalid expression: {expr!r}") from error
+
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED_NODES):
+            raise ValueError(f"Disallowed expression: {expr!r} ({type(node).__name__})")
+        if isinstance(node, ast.Constant) and not isinstance(node.value, int | float):
+            raise ValueError(f"Disallowed constant in expression: {expr!r}")
+        if isinstance(node, ast.Call) and not (
+            isinstance(node.func, ast.Name)
+            and node.func.id in SAFE_GLOBALS
+            and not node.keywords
+        ):
+            raise ValueError(f"Disallowed function call in expression: {expr!r}")
+
+    tree = ast.fix_missing_locations(_PowToSafePow().visit(tree))
+    return compile(tree, "<parameter expression>", "eval")
 
 
 def evaluate_expression(expr: str, ctx: dict[str, float]) -> float:
     """I realise this uses eval() which is discouraged,
     but the other option is nasty, slower and adds bad complexity.
-    With the catches and by only using SAFE_GLOBALS and __builtins__
-    - the risk is basically 0"""
+    The expression is checked (see _compile_expression) and only sees
+    SAFE_GLOBALS (no __builtins__) and ctx - the risk is basically 0"""
 
     return float(eval(_compile_expression(expr), SAFE_GLOBALS, ctx))
 
 
-class Parameter(BaseModel, Real):
-    value: float | int | str
-    refine: bool = True
-    bounds: list[float] = [-np.inf, np.inf]
+def _as_float(other: Any) -> Any:
+    # a number as a float; an array as it is, so Parameter * array is an array
+    if isinstance(other, np.ndarray):
+        return other
+    return float(other)
 
-    _name: str | None = None
-    _model: Any = None  # back reference to RefinementBaseModel
 
-    def _ctx(self) -> dict[str, float]:
-        """
-        IMPORTANT:
-        Only uses RAW values, never float(v), never recursion.
-        """
-        return {k: float(v.value) for k, v in self._model._params.items()}  # noqa
+# Linked expressions: arithmetic on Parameters (irf.w + irf.u * 3.14) gives an
+# Expression - a float (its value now) that remembers how it was calculated.
+# Assigning one to a Refinable field constrains that field to it (see
+# Parameter.expr), so it follows the Parameters it uses during a refinement.
 
-    def _compute_value(self) -> float:
-        # print(self, self.value, "\n\n")
+_BINARY: dict[str, Callable[[Any, Any], Any]] = {
+    "+": operator.add,
+    "-": operator.sub,
+    "*": operator.mul,
+    "/": operator.truediv,
+    "//": operator.floordiv,
+    "%": operator.mod,
+    "**": operator.pow,
+}
+_UNARY: dict[str, Callable[[Any], Any]] = {
+    "-": operator.neg,
+    "+": operator.pos,
+    "abs": abs,
+}
 
-        if isinstance(self.value, (float, int)):
-            return float(self.value)
-        elif isinstance(self.value, str):
-            return evaluate_expression(self.value, self._ctx())
-        else:
-            raise Exception()
+# while a model is being saved: the path of each of its Parameters (by
+# _row_key), so a linked expression can be saved as a constraint (see
+# RefinementBaseModel)
+LINK_PATHS: ContextVar[dict[tuple[int, int], str] | None] = ContextVar(
+    "link_paths", default=None
+)
 
-    # helpers
-    def get_other_value(self, other: Parameter | int | float):
-        if isinstance(other, Parameter):
-            return other.value
-        else:
-            return other
 
-    def __float__(self):
-        return self._compute_value()
+def _numeric(operand: Any) -> Any:
+    """the value of an operand: a Parameter's value, an Expression's float,
+    an array as it is"""
+    if isinstance(operand, Parameter):
+        return operand.value
+    if isinstance(operand, np.ndarray):
+        return operand
+    return float(operand)
 
-    def _expr(self):
-        """formats the Parameter so that it shows as either
-        a number or _name in the expression"""
-        return self._name or str(self.value)
 
-    def _to_expression(self, other, op: str):
-        # if isinstance(self.value, (int, float)) and isinstance(other, (int, float)):
-        #     return Parameter(value=)
+def _combine(op: str, left: Any, right: Any) -> Any:
+    """left op right, where one is a Parameter or Expression: an Expression.
+    Anything else (eg. an array) is left to the other operand's operator"""
+    for operand in (left, right):
+        if not (isinstance(operand, Parameter) or is_number(operand)):
+            return NotImplemented
+    return Expression(op, left, right)
 
-        if isinstance(other, Parameter):
-            return Parameter(value=f"({self._expr()} {op} {other._expr()})")  # noqa
-        else:
-            return Parameter(value=f"({self._expr()} {op} {other})")
 
-    # arithmetic
-    def __add__(self, other: int | float | Parameter):
-        if isinstance(self.value, (int, float)) and isinstance(other, (int, float)):
-            return self.value + other
-        else:
-            return self._to_expression(other, "+")
+def _row_key(parameter: Parameter) -> tuple[int, int]:
+    """identifies the stored value (the same for every handle onto it)"""
+    return id(parameter.storage), parameter.offset
 
-    def __radd__(self, other):
-        return self._to_expression(other, "+")
 
-    def __sub__(self, other):
-        return self._to_expression(other, "-")
+class _Arithmetic:
+    """The arithmetic operators of Parameter and Expression: with numbers,
+    Parameters and Expressions they give an Expression. With an array they
+    defer to numpy (which takes the value, see Parameter.__array__), so the
+    result is an array"""
 
-    def __rsub__(self, other):
-        return Parameter(value=f"({other} - {self._expr()})")
+    __slots__ = ()
 
-    def __mul__(self, other):
-        return self._to_expression(other, "*")
+    def __add__(self, other: float | Parameter) -> Expression:
+        return _combine("+", self, other)
 
-    def __rmul__(self, other):
-        return self._to_expression(other, "*")
+    def __radd__(self, other: float | Parameter) -> Expression:
+        return _combine("+", other, self)
 
-    def __truediv__(self, other):
-        return self._to_expression(other, "/")
+    def __sub__(self, other: float | Parameter) -> Expression:
+        return _combine("-", self, other)
 
-    def __rtruediv__(self, other):
-        return Parameter(value=f"({other} / {self._expr()})")
+    def __rsub__(self, other: float | Parameter) -> Expression:
+        return _combine("-", other, self)
 
-    def __floordiv__(self, other):
-        return self._to_expression(other, "//")
+    def __mul__(self, other: float | Parameter) -> Expression:
+        return _combine("*", self, other)
 
-    def __rfloordiv__(self, other):
-        return Parameter(value=f"({other} // {self._expr()})")
+    def __rmul__(self, other: float | Parameter) -> Expression:
+        return _combine("*", other, self)
 
-    def __mod__(self, other):
-        return self._to_expression(other, "%")
+    def __truediv__(self, other: float | Parameter) -> Expression:
+        return _combine("/", self, other)
 
-    def __rmod__(self, other):
-        return Parameter(value=f"({other} % {self._expr()})")
+    def __rtruediv__(self, other: float | Parameter) -> Expression:
+        return _combine("/", other, self)
 
-    def __pow__(self, other):
-        return self._to_expression(other, "**")
+    def __floordiv__(self, other: float | Parameter) -> Expression:
+        return _combine("//", self, other)
 
-    def __rpow__(self, other):
-        return Parameter(value=f"({other} ** {self._expr()})")
+    def __rfloordiv__(self, other: float | Parameter) -> Expression:
+        return _combine("//", other, self)
 
-    # unary
-    def __neg__(self):
-        return Parameter(value=f"-({self._expr()})")
+    def __mod__(self, other: float | Parameter) -> Expression:
+        return _combine("%", self, other)
 
-    def __abs__(self):
-        return Parameter(value=f"abs({self._expr()})")
+    def __rmod__(self, other: float | Parameter) -> Expression:
+        return _combine("%", other, self)
 
-    # comparisons
-    def __eq__(self, other):
-        return float(self) == float(other)
+    def __pow__(self, other: float | Parameter) -> Expression:
+        return _combine("**", self, other)
 
-    def __lt__(self, other):
-        return float(self) < float(other)
+    def __rpow__(self, other: float | Parameter) -> Expression:
+        return _combine("**", other, self)
 
-    def __le__(self, other):
-        return float(self) <= float(other)
+    def __neg__(self) -> Expression:
+        return Expression("-", self)
 
-    def __gt__(self, other):
-        return float(self) > float(other)
+    def __pos__(self) -> Expression:
+        return Expression("+", self)
 
-    def __ge__(self, other):
-        return float(self) >= float(other)
+    def __abs__(self) -> Expression:
+        return Expression("abs", self)
 
-    # Real interface
-    def __complex__(self):
-        return complex(float(self))
 
-    def __pos__(self):
-        return self
+class Expression(_Arithmetic, float):  # type: ignore[misc]
+    """The result of arithmetic on Parameters, eg. irf.w + irf.u * 3.14: a
+    float (the value when it was calculated) that remembers how it was
+    calculated. Assigned to a Refinable field it links the field to it:
 
-    # numeric
-    def __int__(self):
-        return int(float(self))
+        irf.y = irf.w + irf.u * 3.14  # irf.y follows irf.w and irf.u
 
-    def __trunc__(self):
-        return int(float(self))
+    (irf.y.expr is the Expression, and irf.y is no longer refined itself; it
+    is saved as the constraint "irf.w + (irf.u * 3.14)", by the paths of the
+    Parameters in the model being saved). To set a value once instead,
+    assign a number: irf.y = float(irf.w + irf.u * 3.14).
 
-    def __floor__(self):
-        return math.floor(float(self))
+    Arithmetic with an array is a calculation, not a link: it gives an array."""
 
-    def __ceil__(self):
-        return math.ceil(float(self))
+    __slots__ = ("op", "operands")
 
-    def __round__(self, n=None):
-        return round(float(self), n)
+    op: str
+    operands: tuple[Any, ...]  # Parameters, Expressions and floats
 
-    def __array__(self, dtype=None, copy=None):
-        return np.array([self._compute_value()], dtype=dtype or float)
+    def __new__(cls, op: str, *operands: Any) -> Expression:
+        operands = tuple(
+            o if isinstance(o, Parameter | Expression) else float(o) for o in operands
+        )
+        values = [_numeric(o) for o in operands]
+        function = _BINARY[op] if len(operands) == 2 else _UNARY[op]
+        expression = super().__new__(cls, function(*values))
+        expression.op = op
+        expression.operands = operands
+        return expression
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # copies (and deep copies, with the Parameters they use) recalculate
+        return (Expression, (self.op, *self.operands))
+
+    def parameters(self) -> list[Parameter]:
+        """The Parameters it uses, each once"""
+        found: dict[tuple[int, int], Parameter] = {}
+
+        def visit(operand: Any) -> None:
+            if isinstance(operand, Parameter):
+                found.setdefault(_row_key(operand), operand)
+            elif isinstance(operand, Expression):
+                for inner in operand.operands:
+                    visit(inner)
+
+        visit(self)
+        return list(found.values())
+
+    def render(self, name: Callable[[Parameter], str]) -> str:
+        """As a constraint expression, naming each Parameter by name(parameter)"""
+
+        def text(operand: Any) -> str:
+            if isinstance(operand, Parameter):
+                return name(operand)
+            if isinstance(operand, Expression):
+                inner = operand.render(name)
+                return inner if operand.op == "abs" else f"({inner})"
+            if not math.isfinite(operand):
+                raise ValueError(f"Can't link to a non-finite number ({operand})")
+            return repr(operand)
+
+        if self.op == "abs":
+            (operand,) = self.operands
+            inner = operand.render(name) if isinstance(operand, Expression) else None
+            return f"abs({inner or text(operand)})"
+        if len(self.operands) == 1:
+            return f"{self.op}{text(self.operands[0])}"
+        left, right = self.operands
+        return f"{text(left)} {self.op} {text(right)}"
+
+    def to_constraint(self) -> str:
+        """The constraint string it is saved as: the Parameters named by their
+        paths in the model being saved"""
+        paths = LINK_PATHS.get() or {}
+
+        def name(parameter: Parameter) -> str:
+            path = paths.get(_row_key(parameter))
+            if path is None:
+                raise ValueError(
+                    f"Can't save the link {self!r}: it uses {parameter!r}, which "
+                    "isn't in the model being saved"
+                )
+            return path
+
+        return self.render(name)
+
+    def __repr__(self) -> str:
+        paths = LINK_PATHS.get() or {}
+
+        def name(parameter: Parameter) -> str:
+            path = paths.get(_row_key(parameter))
+            return path or f"{type(parameter).__name__}({parameter.value:g})"
+
+        return f"Expression({self.render(name)} = {float(self):g})"
+
+
+def _saved_expr(expr: str | Expression | None) -> str | None:
+    return expr.to_constraint() if isinstance(expr, Expression) else expr
+
+
+def _bound(value: float | None, default: float) -> float:
+    # saving to json turns infinite bounds into null
+    return default if value is None else float(value)
+
+
+class ParameterTable:
+    """Where the values of Parameters are stored: one row per value, with a
+    numpy column for each property (value, initial_value, refine, bounds, esd)
+    and a list of the constraint expressions.
+
+    Every Parameter and ParameterArray is a handle onto rows of a table. On its
+    own a Parameter has a table of one row; when a model is refined all of its
+    parameters are moved into one table (see bind_parameters), so the
+    refinement reads and writes every refined value with one numpy operation:
+
+        x = table.free_values()
+        table.set_free(x)  # writes x, then evaluates the constraints
+
+    free (the rows being refined), names and constraints are set by
+    bind_parameters for the refinement; an unbound table has none."""
+
+    __slots__ = (
+        "value",
+        "initial_value",
+        "refine",
+        "lower_bounds",
+        "upper_bounds",
+        "esd",
+        "expr",
+        "names",
+        "free",
+        "constraints",
+    )
+
+    def __init__(self, n: int):
+        self.value = np.full(n, np.nan)
+        self.initial_value = np.full(n, np.nan)  # nan: none (a constrained row)
+        self.refine = np.ones(n, dtype=bool)
+        self.lower_bounds = np.full(n, -np.inf)
+        self.upper_bounds = np.full(n, np.inf)
+        self.esd = np.full(n, np.nan)  # nan: no esd
+        self.expr: list[str | Expression | None] = [None] * n
+        self.names: list[str] = []
+        self.free = np.empty(0, dtype=np.intp)
+        self.constraints: list[Constraint] = []
+
+    def __len__(self) -> int:
+        return len(self.value)
+
+    _COLUMNS = (
+        "value",
+        "initial_value",
+        "refine",
+        "lower_bounds",
+        "upper_bounds",
+        "esd",
+    )
+
+    def copy_rows(self, source: ParameterTable, start: int, n: int, to: int) -> None:
+        """Copy rows start:start+n of source to rows to:to+n of this table"""
+        for column in self._COLUMNS:
+            getattr(self, column)[to : to + n] = getattr(source, column)[
+                start : start + n
+            ]
+        self.expr[to : to + n] = source.expr[start : start + n]
+
+    # the refinement (after bind_parameters)
+    @property
+    def free_names(self) -> list[str]:
+        return [self.names[i] for i in self.free.tolist()]
+
+    def free_values(self) -> np.ndarray:
+        return self.value[self.free]
+
+    def free_bounds(self) -> tuple[np.ndarray, np.ndarray]:
+        return self.lower_bounds[self.free], self.upper_bounds[self.free]
+
+    def set_free(self, x: np.ndarray) -> None:
+        """Write the refined values, then update the constrained ones"""
+        self.value[self.free] = x
+        self.apply_constraints()
+
+    def apply_constraints(self) -> None:
+        for constraint in self.constraints:
+            constraint.evaluate()
+
+    def set_esd(self, x: np.ndarray, covariance: np.ndarray) -> None:
+        """Store the esds of the refined values (sqrt of the diagonal of the
+        covariance) and of the constrained ones (propagated through their
+        expressions, to first order). Leaves the values at x."""
+        self.esd[self.free] = np.sqrt(np.clip(np.diag(covariance), 0, None))
+
+        if not self.constraints:
+            return
+
+        def constrained() -> np.ndarray:
+            return np.array([float(c.target) for c in self.constraints])
+
+        self.set_free(x)
+        base = constrained()
+        gradient = np.zeros((len(self.constraints), len(x)))
+        for i in range(len(x)):
+            step = 1e-6 * max(abs(x[i]), 1e-3)
+            shifted = x.copy()
+            shifted[i] += step
+            self.set_free(shifted)
+            gradient[:, i] = (constrained() - base) / step
+        self.set_free(x)
+
+        variance = np.einsum("ij,jk,ik->i", gradient, covariance, gradient)
+        for constraint, value in zip(self.constraints, variance.tolist(), strict=True):
+            constraint.target.esd = float(np.sqrt(max(value, 0.0)))
+
+
+@dataclass(frozen=True, slots=True)
+class Constraint:
+    """target = expr, compiled once, evaluated with direct references to the
+    Parameters it uses (or constants)"""
+
+    path: str
+    target: Parameter
+    code: CodeType
+    names: tuple[str, ...]
+    sources: tuple[Parameter | float, ...]
+
+    def evaluate(self) -> None:
+        ctx = {
+            name: float(source)
+            for name, source in zip(self.names, self.sources, strict=True)
+        }
+        self.target.value = float(eval(self.code, SAFE_GLOBALS, ctx))
+
+
+class Storage:
+    """Rows start:start+length of a table: the storage of one Parameter or
+    ParameterArray. Moving a parameter to another table repoints its storage, so
+    every handle onto it (eg. array[i]) follows."""
+
+    __slots__ = ("table", "start", "length")
+
+    def __init__(self, table: ParameterTable, start: int, length: int):
+        self.table = table
+        self.start = start
+        self.length = length
+
+
+def _json_safe(value: Any) -> Any:
+    """inf/nan -> None (null), as pydantic does for float fields in json mode"""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, list):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    return value
+
+
+# model_dump(context=VALUES_ONLY) dumps every Parameter as its value alone
+# (a ParameterArray as its values), eg. for results sent to other programs
+VALUES_ONLY = {"parameter_values": True}
+
+
+def _values_only(info: Any) -> bool:
+    context = getattr(info, "context", None)
+    return bool(context) and bool(context.get("parameter_values"))
+
+
+def _dump_values(handle: Parameter | ParameterArray, json_mode: bool) -> Any:
+    if isinstance(handle, Parameter):
+        return _json_safe(handle.value) if json_mode else handle.value
+    values = handle.value.copy()
+    return _json_safe(values.tolist()) if json_mode else values
+
+
+def _serialiser() -> core_schema.SerSchema:
+    def serialise(handle: Parameter | ParameterArray, info: Any) -> Any:
+        if _values_only(info):
+            return _dump_values(handle, info.mode == "json")
+        return handle.to_dict(mode=info.mode)
+
+    return core_schema.plain_serializer_function_ser_schema(serialise, info_arg=True)
+
+
+def _same(a: dict, b: dict) -> bool:
+    """dicts equal, with nan equal to nan"""
+    if a.keys() != b.keys():
+        return False
+    for key in a:
+        x, y = a[key], b[key]
+        if isinstance(x, list | float) or isinstance(y, list | float):
+            try:
+                if not np.array_equal(
+                    np.asarray(x, dtype=float),
+                    np.asarray(y, dtype=float),
+                    equal_nan=True,
+                ):
+                    return False
+            except (TypeError, ValueError):
+                if x != y:
+                    return False
+        elif x != y:
+            return False
+    return True
+
+
+class Parameter(_Arithmetic):
+    """A single value that can be refined.
+
+    value:         the current value; refinements start from (and update) this
+    initial_value: the starting value, as given (or estimated) when the
+                   Parameter was made - refinement never changes it,
+                   see RefinementBaseModel.reset_parameters
+    refine:        whether the refinement varies it
+    bounds:        [lower, upper] limits on the value during a refinement
+    expr:          a constraint, eg. "phases[0].structure.lattice.a * 2". If set,
+                   the value is calculated from the other parameters (named by
+                   their path from the model being refined) after every update,
+                   and the Parameter is never refined itself. Or an Expression
+                   (arithmetic on Parameters), which names the Parameters
+                   themselves: irf.y = irf.w + irf.u * 3.14 sets it
+    esd:           the estimated standard deviation from the last refinement
+                   that refined it (None if it hasn't been refined)
+
+    A Parameter is a handle onto a row of a ParameterTable (see there), so
+    an element of a ParameterArray (array[i]) is a Parameter too.
+    Arithmetic on a Parameter gives an Expression: a float that remembers the
+    Parameters it was calculated from, so that assigning it links (see
+    Expression). With an array it gives an array."""
+
+    __slots__ = ("storage", "offset")
+
+    # subclasses can change the bounds used when none are given
+    default_bounds: ClassVar[tuple[float, float]] = (-np.inf, np.inf)
+
+    def __init__(
+        self,
+        value: float | str | None = math.nan,
+        initial_value: float | None = None,
+        refine: bool = True,
+        bounds: Collection[float | None] | None = None,
+        expr: str | Expression | None = None,
+        esd: float | None = None,
+    ):
+        if isinstance(value, str):  # older saved models: a constraint as the value
+            expr, value = value, math.nan
+        elif isinstance(value, Expression):  # Parameter(irf.w * 2): linked
+            expr = value
+        if isinstance(expr, Expression):
+            value = float(expr)
+        value = math.nan if value is None else float(value)
+        if expr is None and math.isnan(value):
+            raise ValueError("A Parameter needs a value (or an expr)")
+
+        lower, upper = self.default_bounds if bounds is None else bounds
+
+        self.storage = Storage(ParameterTable(1), 0, 1)
+        self.offset = 0
+        table = self.storage.table
+        table.value[0] = value
+        if initial_value is not None:
+            table.initial_value[0] = initial_value
+        elif expr is None:
+            table.initial_value[0] = value
+        table.refine[0] = refine
+        table.lower_bounds[0] = _bound(lower, -np.inf)
+        table.upper_bounds[0] = _bound(upper, np.inf)
+        table.esd[0] = np.nan if esd is None else esd
+        table.expr[0] = expr
+
+    @classmethod
+    def at(cls, storage: Storage, offset: int) -> Parameter:
+        """A Parameter for row offset of storage (eg. an element of an array)"""
+        parameter = cls.__new__(cls)
+        parameter.storage = storage
+        parameter.offset = offset
+        return parameter
 
     @property
-    def real(self):
-        return float(self)
+    def row(self) -> int:
+        return self.storage.start + self.offset
+
+    # properties, stored in the table
+    @property
+    def value(self) -> float:
+        return float(self.storage.table.value[self.storage.start + self.offset])
+
+    @value.setter
+    def value(self, value: float) -> None:
+        self.storage.table.value[self.storage.start + self.offset] = value
 
     @property
-    def imag(self):
-        return 0
+    def initial_value(self) -> float | None:
+        initial = self.storage.table.initial_value[self.row]
+        return None if np.isnan(initial) else float(initial)
 
-    def conjugate(self):
-        return self
+    @initial_value.setter
+    def initial_value(self, value: float | None) -> None:
+        self.storage.table.initial_value[self.row] = np.nan if value is None else value
 
-    def __divmod__(self, other):
-        return divmod(float(self), float(other))
+    @property
+    def refine(self) -> bool:
+        return bool(self.storage.table.refine[self.row])
 
-    def __rdivmod__(self, other):
-        return divmod(float(other), float(self))
+    @refine.setter
+    def refine(self, refine: bool) -> None:
+        self.storage.table.refine[self.row] = refine
 
+    @property
+    def bounds(self) -> list[float]:
+        row = self.row
+        table = self.storage.table
+        return [float(table.lower_bounds[row]), float(table.upper_bounds[row])]
 
-# class Parameter(BaseModel, Real):
-#     """A parameter acts like a value, that can be refined"""
+    @bounds.setter
+    def bounds(self, bounds: Collection[float]) -> None:
+        lower, upper = bounds
+        row = self.row
+        self.storage.table.lower_bounds[row] = _bound(lower, -np.inf)
+        self.storage.table.upper_bounds[row] = _bound(upper, np.inf)
 
-#     value: float
-#     refine: bool = Field(default=True)
-#     bounds: list[float] = Field(default=[-np.inf, np.inf], repr=False)
+    @property
+    def expr(self) -> str | Expression | None:
+        return self.storage.table.expr[self.row]
 
-#     def set_refine(self):
-#         self.refine = True
+    @expr.setter
+    def expr(self, expr: str | Expression | None) -> None:
+        if isinstance(expr, Expression):
+            key = _row_key(self)
+            if any(_row_key(p) == key for p in expr.parameters()):
+                raise ValueError(
+                    f"A Parameter can't be linked to itself: {expr!r}. "
+                    "To change its value once, assign a number (or set .value)"
+                )
+            self.value = float(expr)
+        self.storage.table.expr[self.row] = expr
 
-#     def dont_refine(self):
-#         self.refine = False
+    def link(self, expression: Expression) -> None:
+        """Constrain to the expression (see Expression)"""
+        self.expr = expression
 
-#     # helpers
-#     def get_other_value(self, other):
-#         if isinstance(other, Parameter):
-#             return other.value
-#         return other
+    @property
+    def esd(self) -> float | None:
+        esd = self.storage.table.esd[self.row]
+        return None if np.isnan(esd) else float(esd)
 
-#     def _op(self, other, fn):
-#         return fn(self.value, self.get_other_value(other))
+    @esd.setter
+    def esd(self, esd: float | None) -> None:
+        self.storage.table.esd[self.row] = np.nan if esd is None else esd
 
-#     def _rop(self, other, fn):
-#         return fn(self.get_other_value(other), self.value)
+    @property
+    def is_constrained(self) -> bool:
+        return self.expr is not None
 
-#     # required conversions
-#     def __float__(self):
-#         return float(self.value)
+    def reset(self) -> None:
+        """Set the value back to the initial value"""
+        if self.initial_value is not None:
+            self.value = self.initial_value
+        self.esd = None
 
-#     def __int__(self):
-#         return int(self.value)
-
-#     def __complex__(self):
-#         return complex(self.value)
-
-#     # Real abstract methods
-#     def __trunc__(self):
-#         return math.trunc(self.value)
-
-#     def __floor__(self):
-#         return math.floor(self.value)
-
-#     def __ceil__(self):
-#         return math.ceil(self.value)
-
-#     def __round__(self, ndigits=None):
-#         return round(self.value, ndigits)
-
-#     # unary
-#     def __neg__(self):
-#         return -self.value
-
-#     def __pos__(self):
-#         return +self.value
-
-#     def __abs__(self):
-#         return abs(self.value)
-
-#     # comparisons
-#     def __eq__(self, other):
-#         return self.value == self.get_other_value(other)
-
-#     def __lt__(self, other):
-#         return self.value < self.get_other_value(other)
-
-#     def __le__(self, other):
-#         return self.value <= self.get_other_value(other)
-
-#     def __gt__(self, other):
-#         return self.value > self.get_other_value(other)
-
-#     def __ge__(self, other):
-#         return self.value >= self.get_other_value(other)
-
-#     # arithmetic
-#     def __add__(self, other):
-#         return self._op(other, operator.add)
-
-#     def __radd__(self, other):
-#         return self._rop(other, operator.add)
-
-#     def __sub__(self, other):
-#         return self._op(other, operator.sub)
-
-#     def __rsub__(self, other):
-#         return self._rop(other, operator.sub)
-
-#     def __mul__(self, other):
-#         return self._op(other, operator.mul)
-
-#     def __rmul__(self, other):
-#         return self._rop(other, operator.mul)
-
-#     def __truediv__(self, other):
-#         return self._op(other, operator.truediv)
-
-#     def __rtruediv__(self, other):
-#         return self._rop(other, operator.truediv)
-
-#     def __floordiv__(self, other):
-#         return self._op(other, operator.floordiv)
-
-#     def __rfloordiv__(self, other):
-#         return self._rop(other, operator.floordiv)
-
-#     def __mod__(self, other):
-#         return self._op(other, operator.mod)
-
-#     def __rmod__(self, other):
-#         return self._rop(other, operator.mod)
-
-#     def __pow__(self, other):
-#         return self._op(other, operator.pow)
-
-#     def __rpow__(self, other):
-#         return self._rop(other, operator.pow)
-
-#     # numpy support
-#     def __array__(self, dtype=float):
-#         return np.asarray(self.value, dtype=dtype)
-
-#     def __array_priority__(self):
-#         return 1000
-
-#     def link(self, other: Parameter):
-#         """Use this to constrain two parmeters to be the same value
-#         custom_parameter = Parameter(value=5.5, refine=True)
-#         lattice.a.link(custom_parameter)
-#         """
-#         self.value = other.value
-#         self.refine = other.refine
-#         self.refinable = other.refinable
-#         self.set_to = other.__name__
-
-
-# ParameterLike = int | float | Parameter
-# FloatParameterLike = float | Parameter
-# IntParameterLike = int | Parameter
-
-
-class ParameterArray(BaseModel):
-    """Parameter array should be use for things that contain an array of coeeficients
-    see: Chebychev background"""
-
-    parameter_array: list[Parameter]
-
-    @model_serializer(mode="plain")
-    def serialize(self):
-        if not self.parameter_array:
-            return {}
-
-        out = {
-            "value": [],
-            "refine": [],
-            "lower_bounds": [],
-            "upper_bounds": [],
+    def _fields(self) -> dict[str, Any]:
+        """the constructor arguments, a linked expression as itself"""
+        return {
+            "value": self.value,
+            "initial_value": self.initial_value,
+            "refine": self.refine,
+            "bounds": self.bounds,
+            "expr": self.expr,
+            "esd": self.esd,
         }
 
-        for p in self.parameter_array:
-            out["value"].append(p.value)
-            out["refine"].append(p.refine)
+    # saving/loading: a dict of the constructor arguments (pydantic reaches
+    # them through __get_pydantic_core_schema__)
+    def to_dict(self, mode: str = "python") -> dict[str, Any]:
+        dump = self._fields()
+        dump["expr"] = _saved_expr(dump["expr"])
+        return _json_safe(dump) if mode == "json" else dump
 
-            lb, ub = p.bounds
-            out["lower_bounds"].append(lb)
-            out["upper_bounds"].append(ub)
-
-        return out
-
-    @model_validator(mode="before")
     @classmethod
-    def deserialize(cls, data):
-        # already in internal format → do nothing
-        if "parameter_array" in data:
+    def from_dict(cls, data: Any) -> Self:
+        if isinstance(data, cls):
             return data
+        if isinstance(data, Parameter):  # eg. Parameter -> LatticeParameter
+            return cls(**data._fields())
+        if isinstance(data, dict):
+            try:
+                return cls(**data)
+            except TypeError as error:
+                raise ValueError(f"Not a {cls.__name__}: {error}") from error
+        raise ValueError(f"Expected a {cls.__name__}, got {type(data).__name__}")
 
-        # transposed format → rebuild
-        if "value" in data:
-            n = len(data["value"])
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_plain_validator_function(
+            cls._validate_strict, serialization=_serialiser()
+        )
 
-            # serialising to json (eg. for yaml) turns infinite bounds into None
-            lower_bounds = data.get("lower_bounds", [None] * n)
-            upper_bounds = data.get("upper_bounds", [None] * n)
+    @classmethod
+    def _validate_strict(cls, data: Any) -> Self:
+        # a Parameter (converted to this class if need be) or a saved one
+        # (dict), or an Expression. Not a number: a Refinable field converts
+        # numbers first
+        if isinstance(data, Parameter) or isinstance(data, dict):
+            return cls.from_dict(data)
+        if isinstance(data, Expression):  # linked (see Expression)
+            return cls(data)
+        raise ValueError(f"Expected a {cls.__name__}, got {type(data).__name__}")
 
-            params = []
-            for i in range(n):
-                params.append(
-                    Parameter(
-                        value=data["value"][i],
-                        refine=data.get("refine", [True] * n)[i],
-                        bounds=[
-                            -np.inf if lower_bounds[i] is None else lower_bounds[i],
-                            np.inf if upper_bounds[i] is None else upper_bounds[i],
-                        ],
-                    )
-                )
+    def __copy__(self) -> Self:
+        # an independent Parameter, not another handle onto the same row
+        return type(self)(**self._fields())
 
-            return {"parameter_array": params}
+    def __repr__(self) -> str:
+        extra = ""
+        if self.expr is not None:
+            extra += f", expr={self.expr!r}"
+        if self.esd is not None:
+            extra += f", esd={self.esd:.3g}"
+        return (
+            f"{type(self).__name__}(value={self.value}, refine={self.refine}, "
+            f"bounds={self.bounds}{extra})"
+        )
 
-        return data
+    # conversions
+    def __float__(self) -> float:
+        return self.value
+
+    def __int__(self) -> int:
+        return int(self.value)
+
+    def __array__(self, dtype=None, copy=None):
+        return np.array(self.value, dtype=dtype or float)
+
+    def __format__(self, format_spec: str) -> str:
+        return format(self.value, format_spec)
+
+    def __round__(self, ndigits: int | None = None):
+        return round(self.value, ndigits)
+
+    def __trunc__(self) -> int:
+        return math.trunc(self.value)
+
+    def __floor__(self) -> int:
+        return math.floor(self.value)
+
+    def __ceil__(self) -> int:
+        return math.ceil(self.value)
+
+    # comparisons: with a number compare the value;
+    # with another Parameter compare everything (value, refine, bounds...)
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Parameter):
+            mine, theirs = self._fields(), other._fields()
+            a, b = mine.pop("expr"), theirs.pop("expr")
+            if isinstance(a, Expression) or isinstance(b, Expression):
+                same_expr = a is b
+            else:
+                same_expr = a == b
+            return same_expr and _same(mine, theirs)
+        try:
+            return self.value == float(other)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return NotImplemented
+
+    __hash__ = None  # type: ignore[assignment] # mutable, so not hashable
+
+    def __lt__(self, other: float | Parameter) -> bool:
+        return self.value < _as_float(other)
+
+    def __le__(self, other: float | Parameter) -> bool:
+        return self.value <= _as_float(other)
+
+    def __gt__(self, other: float | Parameter) -> bool:
+        return self.value > _as_float(other)
+
+    def __ge__(self, other: float | Parameter) -> bool:
+        return self.value >= _as_float(other)
+
+
+def _column(values: Any, n: int, fill: float) -> np.ndarray:
+    """A float array of length n; None (or missing) entries become fill"""
+    if values is None:
+        return np.full(n, fill, dtype=float)
+    if np.isscalar(values):
+        return np.full(n, float(values), dtype=float)  # type: ignore[arg-type]
+    column = np.array([fill if v is None else v for v in values], dtype=float)
+    column = column.reshape(-1)
+    if len(column) != n:
+        raise ValueError(f"Expected {n} values, got {len(column)}")
+    return column
+
+
+class ParameterArray:
+    """An array of refinable values, eg. the coefficients of a Chebyshev
+    background or the B_iso of each atom: a handle onto a block of rows of a
+    ParameterTable.
+
+    value, initial_value, refine, lower_bounds, upper_bounds and esd are numpy
+    views of the table, so eg. array.refine[2] = False or array.value[:] = 0
+    change the parameters, and np.asarray(array) is free.
+    (Keep the ParameterArray rather than a view: a refinement moves the
+    parameters to the model's table.)
+
+    array[i] is the Parameter for element i."""
+
+    __slots__ = ("storage",)
+
+    def __init__(
+        self,
+        value: Collection[float] | np.ndarray | None = None,
+        initial_value: Collection[float | None] | np.ndarray | None = None,
+        refine: bool | Collection[bool] | np.ndarray = True,
+        lower_bounds: float | Collection[float | None] | np.ndarray | None = None,
+        upper_bounds: float | Collection[float | None] | np.ndarray | None = None,
+        esd: Collection[float | None] | np.ndarray | None = None,
+        expr: Collection[str | Expression | None] | None = None,
+        parameter_array: Collection[Parameter | dict] | None = None,
+    ):
+        if parameter_array is not None:  # older format: a list of Parameters
+            params = [Parameter.from_dict(p) for p in parameter_array]
+            value = [p.value for p in params]
+            initial_value = [p.initial_value for p in params]
+            refine = [p.refine for p in params]
+            lower_bounds = [p.bounds[0] for p in params]
+            upper_bounds = [p.bounds[1] for p in params]
+            esd = [p.esd for p in params]
+            expr = [p.expr for p in params]
+        if value is None:
+            raise ValueError("A ParameterArray needs values")
+
+        values = np.array(value, dtype=float).reshape(-1)
+        n = len(values)
+        table = ParameterTable(n)
+        self.storage = Storage(table, 0, n)
+
+        table.value[:] = values
+        initial = _column(initial_value, n, np.nan)
+        # anything without an initial value starts from where it is now
+        table.initial_value[:] = np.where(np.isnan(initial), values, initial)
+        flags = np.array(refine, dtype=bool).reshape(-1)
+        if flags.size not in (1, n):
+            raise ValueError(f"Expected {n} refine flags, got {flags.size}")
+        table.refine[:] = flags
+        table.lower_bounds[:] = _column(lower_bounds, n, -np.inf)
+        table.upper_bounds[:] = _column(upper_bounds, n, np.inf)
+        table.esd[:] = _column(esd, n, np.nan)
+        if expr is not None:
+            # "" is no constraint, as saved (see to_dict)
+            table.expr[:] = [e or None for e in expr]
+
+    @classmethod
+    def from_array(
+        cls,
+        array: np.ndarray | Collection[float],
+        refine: bool = True,
+        bounds: Collection[float] = (-np.inf, np.inf),
+    ) -> ParameterArray:
+        lower, upper = bounds
+        return cls(
+            value=np.asarray(array, dtype=float),
+            refine=refine,
+            lower_bounds=lower,
+            upper_bounds=upper,
+        )
+
+    def _column(self, name: str) -> np.ndarray:
+        block = self.storage
+        return getattr(block.table, name)[block.start : block.start + block.length]
+
+    @property
+    def value(self) -> np.ndarray:
+        return self._column("value")
+
+    @value.setter
+    def value(self, value: Any) -> None:
+        self._column("value")[:] = value
+
+    @property
+    def initial_value(self) -> np.ndarray:
+        return self._column("initial_value")
+
+    @initial_value.setter
+    def initial_value(self, value: Any) -> None:
+        self._column("initial_value")[:] = value
+
+    @property
+    def refine(self) -> np.ndarray:
+        return self._column("refine")
+
+    @refine.setter
+    def refine(self, refine: Any) -> None:
+        self._column("refine")[:] = refine
+
+    @property
+    def lower_bounds(self) -> np.ndarray:
+        return self._column("lower_bounds")
+
+    @lower_bounds.setter
+    def lower_bounds(self, value: Any) -> None:
+        self._column("lower_bounds")[:] = value
+
+    @property
+    def upper_bounds(self) -> np.ndarray:
+        return self._column("upper_bounds")
+
+    @upper_bounds.setter
+    def upper_bounds(self, value: Any) -> None:
+        self._column("upper_bounds")[:] = value
+
+    @property
+    def esd(self) -> np.ndarray:
+        return self._column("esd")
+
+    @esd.setter
+    def esd(self, value: Any) -> None:
+        self._column("esd")[:] = value
+
+    @property
+    def expr(self) -> list[str | Expression | None]:
+        block = self.storage
+        return block.table.expr[block.start : block.start + block.length]
+
+    # saving/loading: a dict of the constructor arguments (pydantic reaches
+    # them through __get_pydantic_core_schema__)
+    def to_dict(self, mode: str = "python") -> dict[str, list]:
+        dump = self._fields()
+        if "expr" in dump:
+            # "" (not None, which toml can't hold in a list) where unconstrained
+            dump["expr"] = [_saved_expr(e) or "" for e in dump["expr"]]
+        return _json_safe(dump) if mode == "json" else dump
+
+    def _fields(self) -> dict[str, list]:
+        """the constructor arguments, linked expressions as themselves"""
+        dump: dict[str, list] = {
+            "value": self.value.tolist(),
+            "initial_value": self.initial_value.tolist(),
+            "refine": self.refine.tolist(),
+            "lower_bounds": self.lower_bounds.tolist(),
+            "upper_bounds": self.upper_bounds.tolist(),
+            # nan (not None, which toml can't hold in a list) where there is no esd
+            "esd": self.esd.tolist(),
+        }
+        if any(e is not None for e in self.expr):
+            dump["expr"] = self.expr
+        return dump
+
+    @classmethod
+    def from_dict(cls, data: Any) -> ParameterArray:
+        if isinstance(data, ParameterArray):
+            return data
+        if isinstance(data, dict):
+            try:
+                return cls(**data)
+            except TypeError as error:
+                raise ValueError(f"Not a ParameterArray: {error}") from error
+        raise ValueError(f"Expected a ParameterArray, got {type(data).__name__}")
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_plain_validator_function(
+            cls.from_dict, serialization=_serialiser()
+        )
+
+    def __copy__(self) -> ParameterArray:
+        return ParameterArray(**self._fields())
+
+    def __repr__(self) -> str:
+        return f"ParameterArray(value={self.value}, refine={self.refine})"
 
     @overload
     def __getitem__(self, key: int) -> Parameter: ...
@@ -475,23 +1069,193 @@ class ParameterArray(BaseModel):
     def __getitem__(self, key: slice) -> ParameterArray: ...
 
     def __getitem__(self, key: int | slice) -> Parameter | ParameterArray:
-        if isinstance(key, int):
-            return self.parameter_array[key]
-        elif isinstance(key, slice):
-            return ParameterArray(parameter_array=self.parameter_array[key])
-        else:
-            raise TypeError(f"Invalid key: {key}")
+        if isinstance(key, slice):
+            # a copy (like slicing a list, not a numpy view)
+            return ParameterArray(
+                **{name: values[key] for name, values in self._fields().items()}
+            )
+        index = int(key)
+        if not -len(self) <= index < len(self):
+            raise IndexError(f"index {key} out of range for length {len(self)}")
+        return Parameter.at(self.storage, index % len(self))
 
     def __array__(self, dtype=None, copy=None):
-        # float(p) so expression (string) parameters are evaluated
-        return np.array([float(p) for p in self.parameter_array], dtype=dtype or float)
+        value = self.value
+        if dtype is None or np.dtype(dtype) == value.dtype:
+            return value.copy() if copy else value
+        return value.astype(dtype)
 
     def __len__(self) -> int:
-        return len(self.parameter_array)
+        return self.storage.length
 
-    @classmethod
-    def from_array(cls, array: np.ndarray | list[float | int], refine: bool = True):
-        return cls(parameter_array=[Parameter(value=f, refine=refine) for f in array])
+    def __iter__(self) -> Iterator[Parameter]:
+        for index in range(len(self)):
+            yield Parameter.at(self.storage, index)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ParameterArray):
+            return NotImplemented
+        return _same(self._fields(), other._fields())
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def append(
+        self,
+        value: float,
+        refine: bool = True,
+        bounds: Collection[float] = (-np.inf, np.inf),
+    ) -> None:
+        """Add an element (it gets a table of its own until the next refinement
+        gathers the model's parameters)"""
+        block = self.storage
+        table = ParameterTable(block.length + 1)
+        table.copy_rows(block.table, block.start, block.length, 0)
+        lower, upper = bounds
+        row = block.length
+        table.value[row] = table.initial_value[row] = value
+        table.refine[row] = refine
+        table.lower_bounds[row] = lower
+        table.upper_bounds[row] = upper
+        block.table, block.start, block.length = table, 0, block.length + 1
+
+    def reset(self) -> None:
+        """Set every value back to its initial value"""
+        initial = self.initial_value
+        self.value[:] = np.where(np.isnan(initial), self.value, initial)
+        self.esd[:] = np.nan
+
+
+def is_number(value: Any) -> bool:
+    return isinstance(value, int | float | np.integer | np.floating) and not (
+        isinstance(value, bool | np.bool_)
+    )
+
+
+@dataclass(frozen=True)
+class RefinableField:
+    """Marks a field that always holds a Parameter (see Refinable).
+
+    A number given for the field (in the constructor, or by assignment)
+    becomes a new Parameter of parameter_class, fixed unless refine, with
+    bounds (else parameter_class's default bounds). To keep the Parameter,
+    set its value instead: irf.u.value = 0.5
+
+    A field whose default is refinable(...) has its own RefinableField, with
+    the default's bounds and class, which takes precedence over the type's"""
+
+    parameter_class: type[Parameter] = Parameter
+    refine: bool = False
+    bounds: tuple[float, float] | None = None
+
+    def to_parameter(self, value: Any) -> Any:
+        if not is_number(value):
+            return value
+        return self.parameter_class(value=value, refine=self.refine, bounds=self.bounds)
+
+    def __get_pydantic_core_schema__(
+        self, source: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        schema = handler(source)
+        # the field's default already gave it a RefinableField (see refinable)
+        function = schema.get("function")
+        if isinstance(function, dict) and isinstance(
+            getattr(function.get("function"), "__self__", None), RefinableField
+        ):
+            return schema
+        return core_schema.no_info_before_validator_function(self.to_parameter, schema)
+
+
+@dataclass(frozen=True)
+class RefinableArrayField:
+    """Marks a field that always holds a ParameterArray (see RefinableArray):
+    an array (or list) of numbers given for it becomes a ParameterArray, fixed
+    unless refine"""
+
+    refine: bool = False
+
+    def to_parameter_array(self, value: Any) -> Any:
+        if isinstance(value, np.ndarray) or (
+            isinstance(value, list | tuple) and all(is_number(v) for v in value)
+        ):
+            return ParameterArray.from_array(
+                np.asarray(value, dtype=float), refine=self.refine
+            )
+        return value
+
+    def __get_pydantic_core_schema__(
+        self, source: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_before_validator_function(
+            self.to_parameter_array, handler(source)
+        )
+
+
+ParameterT = TypeVar("ParameterT", bound=Parameter)
+Read = TypeVar("Read")
+Assigned = TypeVar("Assigned")
+# what a Refinable field is given: a number or a Parameter
+ParameterOrNumber: TypeAlias = "float | Parameter"
+
+
+class RefinableAttribute(Generic[Read, Assigned]):
+    """How type checkers see a Refinable (or RefinableArray) field: given as
+    an Assigned (in the constructor, or by assignment), always read as a
+    Read. Not used at run time, where the field is an Annotated Parameter
+    (see Refinable); its default is given with refinable(...)."""
+
+    @overload
+    def __get__(self, obj: None, owner: Any) -> Self: ...
+    @overload
+    def __get__(self, obj: object, owner: Any) -> Read: ...
+    def __get__(self, obj: Any, owner: Any) -> Any:
+        raise NotImplementedError  # pragma: no cover - for type checkers only
+
+    def __set__(self, obj: Any, value: Assigned) -> None:
+        raise NotImplementedError  # pragma: no cover - for type checkers only
+
+
+def refinable(
+    value: float = np.nan,
+    initial_value: float | None = None,
+    refine: bool = True,
+    bounds: Collection[float] | None = None,
+    expr: str | None = None,
+    esd: float | None = None,
+    parameter_class: type[ParameterT] = Parameter,
+) -> RefinableAttribute[ParameterT, ParameterOrNumber]:
+    """The default of a Refinable field, eg.
+
+        u: Refinable = refinable(0.002, bounds=[0, np.inf])
+
+    a Parameter (of parameter_class), typed so that type checkers accept it
+    as the field's default (see RefinableAttribute). A number given for the
+    field becomes a fixed Parameter of the same class and bounds."""
+    parameter = parameter_class(
+        value=value,
+        initial_value=initial_value,
+        refine=refine,
+        bounds=bounds,
+        expr=expr,
+        esd=esd,
+    )
+    field = FieldInfo(default=parameter)
+    lower, upper = parameter.bounds
+    field.metadata.append(RefinableField(parameter_class, bounds=(lower, upper)))
+    return field  # type: ignore[return-value]  # a FieldInfo at run time
+
+
+if TYPE_CHECKING:
+    Refinable = RefinableAttribute[Parameter, ParameterOrNumber]
+    RefinableArray = RefinableAttribute[
+        ParameterArray, ParameterArray | np.ndarray | Sequence[float]
+    ]
+else:
+    # A refinable value: always a Parameter (so model.irf.u.refine = False
+    # can't fail), given as a Parameter or a number (which becomes a fixed
+    # Parameter, see RefinableField)
+    Refinable = Annotated[Parameter, RefinableField()]
+    # Refinable values: always a ParameterArray, given as one or as numbers
+    RefinableArray = Annotated[ParameterArray, RefinableArrayField()]
 
 
 class XRPDBaseModel(BaseModel):
@@ -681,7 +1445,7 @@ class XYEData(XRPDBaseModel):
 class ScatteringData(XYEData):
     x_unit: XUnit = "tth"  # type: ignore[override]
     data_type: DataType = "xray"
-    wavelength: float | Parameter  # for x-ray or CW neutron data
+    wavelength: Refinable  # for x-ray or CW neutron data
 
     @model_validator(mode="after")
     def validate_data_units(self):
