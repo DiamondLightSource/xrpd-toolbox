@@ -256,10 +256,12 @@ if __name__ == "__main__":
     # model.save(OUTPUTS / "silicon.toml")
     # PatternRefinement.load(OUTPUTS / "silicon.toml").plot()
 
-    # model = refine_gdohco3()
-    # model.save(OUTPUTS / "GDOHCO3.toml")
+    model = refine_gdohco3()
+    model.save(OUTPUTS / "GDOHCO3.toml")
+    model.plot()
+
+    # model = le_bail_gdohco3()
+    # model.save(OUTPUTS / "GDOHCO3_lebail.toml")
     # model.plot()
 
-    model = le_bail_gdohco3()
-    model.save(OUTPUTS / "GDOHCO3_lebail.toml")
-    model.plot()
+    model.phases[0].to_cif(OUTPUTS / "gdohco3.cif")

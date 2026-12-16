@@ -63,6 +63,10 @@ class Phase(Component):
         intensities before any corrections"""
         raise NotImplementedError
 
+    def to_cif(self, cif_filepath: str | Path | None = None) -> str:
+        """The phase's structure as a cif (see Structure.to_cif)"""
+        raise NotImplementedError(f"A {type(self).__name__} has no structure")
+
 
 PhaseType = Annotated[Phase, ComponentOf(Phase)]
 PhaseT = TypeVar("PhaseT", bound=Phase)
@@ -88,6 +92,10 @@ class RietveldPhase(Phase):
             structure=structure,
             scale=Parameter(scale, bounds=[0, np.inf]),
         )
+
+    def to_cif(self, cif_filepath: str | Path | None = None) -> str:
+        """The structure as a cif (see Structure.to_cif)"""
+        return self.structure.to_cif(cif_filepath)
 
     @property
     def zmv(self) -> float:
@@ -244,6 +252,12 @@ class HklPhase(Phase):
             spacegroup=structure.spacegroup,
             lattice=structure.lattice,
             **kwargs,
+        )
+
+    def to_cif(self, cif_filepath: str | Path | None = None) -> str:
+        """The structure as a cif except this won't work"""
+        raise NotImplementedError(
+            "HKL Phases cannot be saved to a cif, because they have no structure"
         )
 
     def all_peaks(self, wavelength: float) -> HklPeaks:

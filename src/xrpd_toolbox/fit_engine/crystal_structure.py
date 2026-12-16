@@ -66,7 +66,7 @@ from xrpd_toolbox.fit_engine.symmetry import (
     SpaceGroup,
     get_symmetry_tables,
 )
-from xrpd_toolbox.utils.cif_reader import read_cif
+from xrpd_toolbox.utils.cif_reader import U_ANISO_COMPONENTS, read_cif
 from xrpd_toolbox.utils.unit_conversion import (
     q_space_to_theta,
 )
@@ -395,6 +395,64 @@ class Structure(RefinementBaseModel):
     @classmethod
     def load_from_cif(cls, cif_filepath: str | Path) -> "Structure":
         return cif_to_structure(cif_filepath)
+
+    def to_cif(self, cif_filepath: str | Path | None = None) -> str:
+        """The structure as a cif (cell, space group, symmetry operations and
+        atoms with B_iso, and U_aniso where set), written to cif_filepath if
+        given"""
+        sg = self.spacegroup_class
+        a, b, c, alpha, beta, gamma = self.lattice.cell()
+        block = re.sub(r"\W", "_", self.name or self.spacegroup)
+        lines = [f"data_{block}"]
+        if self.name:
+            lines.append(f"_chemical_name_mineral '{self.name}'")
+        lines += [
+            f"_space_group_name_H-M_alt '{sg.hermann_mauguin}'",
+            f"_space_group_IT_number {sg.number}",
+            f"_cell_length_a {a:.8f}",
+            f"_cell_length_b {b:.8f}",
+            f"_cell_length_c {c:.8f}",
+            f"_cell_angle_alpha {alpha:.6f}",
+            f"_cell_angle_beta {beta:.6f}",
+            f"_cell_angle_gamma {gamma:.6f}",
+            f"_cell_volume {self.volume:.4f}",
+            "",
+            "loop_",
+            "_space_group_symop_operation_xyz",
+            *(f"'{op}'" for op in sg.symops),
+            "",
+            "loop_",
+            "_atom_site_label",
+            "_atom_site_type_symbol",
+            "_atom_site_fract_x",
+            "_atom_site_fract_y",
+            "_atom_site_fract_z",
+            "_atom_site_occupancy",
+            "_atom_site_B_iso_or_equiv",
+            *(
+                f"{atom.label} {atom.element} {float(atom.x):.8f} {float(atom.y):.8f}"
+                f" {float(atom.z):.8f} {float(atom.occupancy):.8f}"
+                f" {float(atom.b_iso):.8f}"
+                for atom in self.atoms
+            ),
+        ]
+        aniso = [
+            " ".join([atom.label, *(f"{u:.8f}" for u in atom.u_aniso.value)])
+            for atom in self.atoms
+            if atom.u_aniso is not None
+        ]
+        if aniso:
+            lines += [
+                "",
+                "loop_",
+                "_atom_site_aniso_label",
+                *(f"_atom_site_aniso_U_{ij}" for ij in U_ANISO_COMPONENTS),
+                *aniso,
+            ]
+        cif = "\n".join(lines) + "\n"
+        if cif_filepath is not None:
+            Path(cif_filepath).write_text(cif)
+        return cif
 
     @cached_property
     def spacegroup_class(self) -> SpaceGroup:
