@@ -72,17 +72,22 @@ def hkl_laue_reduction(
     Laue group includes the inversion. Each set is represented by its
     lexicographically largest member, which, as an equivalent, has the same
     |Q|."""
+    unique, counts = np.unique(
+        laue_canonical(hkl, rotations), axis=0, return_counts=True
+    )
+
+    return unique, counts
+
+
+def laue_canonical(hkl: np.ndarray, rotations: np.ndarray) -> np.ndarray:
+    """Each reflection's representative among its equivalents (see
+    hkl_laue_reduction): its lexicographically largest equivalent"""
     equiv = np.einsum("nj,rji->nri", hkl, rotations, optimize=True)
     equiv = np.rint(equiv).astype(int)  # (N, R, 3)
     equiv = np.concatenate([equiv, -equiv], axis=1)  # (N, 2R, 3)
 
-    # the largest of each reflection's equivalents
     order = np.lexsort((equiv[:, :, 2], equiv[:, :, 1], equiv[:, :, 0]))
-    canonical = equiv[np.arange(len(equiv)), order[:, -1]]
-
-    unique, counts = np.unique(canonical, axis=0, return_counts=True)
-
-    return unique, counts
+    return equiv[np.arange(len(equiv)), order[:, -1]]
 
 
 ####### calculate peak positions

@@ -15,21 +15,23 @@ Component).
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Literal, TypeVar
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple, TypeVar
 
 import numpy as np
 from pydantic import Field, GetCoreSchemaHandler, PrivateAttr
 from pydantic_core import core_schema
 
 from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
-from xrpd_toolbox.fit_engine.cell_geometry import reciprocal_lattice_matrix
+from xrpd_toolbox.fit_engine.cell_geometry import (
+    reciprocal_lattice_matrix,
+    unit_cell_volume,
+)
 from xrpd_toolbox.fit_engine.crystal_structure import (
     ITC_TABLES,
-    ReflectionGeometry,
     Structure,
     cif_to_structure,
-    reflection_geometry,
     reuse_if_unchanged,
+    sorted_reflections,
 )
 from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
 from xrpd_toolbox.fit_engine.intensity_corrections import lorentz_factor
@@ -40,6 +42,8 @@ from xrpd_toolbox.fit_engine.lattice import (
 )
 from xrpd_toolbox.fit_engine.profile import PhaseProfile
 from xrpd_toolbox.fit_engine.profile_corrections import ProfileCorrectionType
+from xrpd_toolbox.fit_engine.reflections import laue_canonical
+from xrpd_toolbox.utils.unit_conversion import q_space_to_theta
 
 
 class Phase(Component):
@@ -113,22 +117,56 @@ class RietveldPhase(Phase):
 INDEX_MARGIN = 1.0
 
 
-def _peak_name(hkl: np.ndarray) -> str:
-    """A peak's name, eg. "1 1 1": the largest of its hkl, so the same
-    whichever equivalent comes first"""
-    return " ".join(str(i) for i in max(map(tuple, hkl.tolist())))
+class HklPeaks(NamedTuple):
+    """An HklPhase's peaks, sorted by 2theta: each a set of symmetry
+    equivalent reflections. Reflections that only overlap (eg. by accident of
+    the cell) are kept apart, so that a peak keeps its name as the cell
+    changes.
+
+        names       each peak's index by its name: its largest equivalent, eg.
+                    "1 1 1"
+        hkl[i]      every reflection of peak i, shape (multiplicity, 3)
+        two_theta   the Bragg angles, degrees
+        volume      the cell volume"""
+
+    names: dict[str, int]
+    hkl: list[np.ndarray]
+    two_theta: np.ndarray
+    volume: float
 
 
-def _hkl_geometry(
+def hkl_peaks(
     cell: tuple[float, ...],
     rotations: np.ndarray,
     translations: np.ndarray,
     wavelength: float,
-) -> tuple[ReflectionGeometry, dict[str, int]]:
-    geometry = reflection_geometry(
-        cell, rotations, translations, wavelength, "powder", laue_reduce=False
+) -> HklPeaks:
+    """The allowed peaks with |Q| <= 4 pi / wavelength"""
+    a, b, c, alpha, beta, gamma = cell
+    matrix = reciprocal_lattice_matrix(
+        a, b, c, *(float(np.radians(angle)) for angle in (alpha, beta, gamma))
     )
-    return geometry, {_peak_name(hkl): i for i, hkl in enumerate(geometry.peak_hkl)}
+    hkl, q, _ = sorted_reflections(
+        matrix, rotations, translations, 4 * np.pi / wavelength, laue_reduce=False
+    )
+    canonical, first, inverse, counts = np.unique(
+        laue_canonical(hkl, rotations),
+        axis=0,
+        return_index=True,
+        return_inverse=True,
+        return_counts=True,
+    )
+    groups = np.split(
+        hkl[np.argsort(inverse.ravel(), kind="stable")], np.cumsum(counts)[:-1]
+    )
+    order = np.argsort(q[first], kind="stable")
+    theta = q_space_to_theta(q[first][order], wavelength=wavelength)
+    return HklPeaks(
+        names={" ".join(map(str, canonical[i])): n for n, i in enumerate(order)},
+        hkl=[groups[i] for i in order],
+        two_theta=np.degrees(2 * theta),
+        volume=float(unit_cell_volume(*cell, degrees=True)),
+    )
 
 
 class HklPhase(Phase):
@@ -162,7 +200,7 @@ class HklPhase(Phase):
     peaks: list[str] = Field(default_factory=list)
     intensities: ParameterArray | None = None
 
-    _geometry_cache: dict = PrivateAttr(default_factory=dict)
+    _peak_cache: dict = PrivateAttr(default_factory=dict)
 
     @classmethod
     def from_cell(
@@ -208,25 +246,22 @@ class HklPhase(Phase):
             **kwargs,
         )
 
-    def geometry(self, wavelength: float) -> tuple[ReflectionGeometry, dict[str, int]]:
-        """Every allowed reflection, merged into peaks (see
-        reflection_geometry), and each peak's index by its name"""
+    def all_peaks(self, wavelength: float) -> HklPeaks:
+        """Every allowed peak (see HklPeaks), indexed or not"""
         rotations, translations = ITC_TABLES[
             self.spacegroup
         ].get_rotations_and_translations()
         inputs = (self.lattice.cell(), rotations, translations, float(wavelength))
-        return reuse_if_unchanged(
-            self._geometry_cache, inputs, lambda: _hkl_geometry(*inputs)
-        )
+        return reuse_if_unchanged(self._peak_cache, inputs, lambda: hkl_peaks(*inputs))
 
     def index(self, data: ScatteringData) -> None:
         """Fix the peaks: those within INDEX_MARGIN of the data, each starting
         at intensity 1"""
-        geometry, names = self.geometry(float(data.wavelength))
+        peaks = self.all_peaks(float(data.wavelength))
         low = float(np.min(data.x)) - INDEX_MARGIN
         high = float(np.max(data.x)) + INDEX_MARGIN
         self.peaks = [
-            name for name, i in names.items() if low <= geometry.two_theta[i] <= high
+            name for name, i in peaks.names.items() if low <= peaks.two_theta[i] <= high
         ]
         self.intensities = ParameterArray.from_array(
             np.ones(len(self.peaks)),
@@ -245,23 +280,23 @@ class HklPhase(Phase):
             self.index(data)
         assert self.intensities is not None
 
-        geometry, names = self.geometry(float(data.wavelength))
-        missing = [name for name in self.peaks if name not in names]
+        peaks = self.all_peaks(float(data.wavelength))
+        missing = [name for name in self.peaks if name not in peaks.names]
         if missing:
             raise ValueError(
                 f"{self.name}: peaks {missing} are no longer reflections: "
                 "index again (set intensities to None)"
             )
-        order = np.array([names[name] for name in self.peaks], dtype=int)
-        hkl = [geometry.peak_hkl[i] for i in order]
-        two_theta = geometry.two_theta[order]
+        order = np.array([peaks.names[name] for name in self.peaks], dtype=int)
+        hkl = [peaks.hkl[i] for i in order]
+        two_theta = peaks.two_theta[order]
         intensities = np.array(self.intensities.value, dtype=float)
         multiplicities = np.array([len(h) for h in hkl], dtype=float)
         lorentz = lorentz_factor(np.radians(two_theta / 2))
         # intensity = multiplicity * |F|^2 / V^2 * Lorentz, as calculated from
         # a structure (see Structure.calculate_reflections)
         structure_factors = np.sqrt(
-            intensities * geometry.volume**2 / (multiplicities * lorentz)
+            intensities * peaks.volume**2 / (multiplicities * lorentz)
         )
         return PhaseProfile(
             name=self.name,

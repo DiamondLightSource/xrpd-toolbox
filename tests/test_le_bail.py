@@ -48,10 +48,10 @@ def hkl_model(y: np.ndarray, *phases, **kwargs) -> PatternRefinement:
     )
 
 
-def indexed(profile) -> np.ndarray:
-    """The truth's peaks that an HklPhase indexes"""
-    two_theta = profile.bragg_two_theta
-    return (two_theta >= X.min() - INDEX_MARGIN) & (two_theta <= X.max() + INDEX_MARGIN)
+def near(found, positions: np.ndarray) -> np.ndarray:
+    """Which of found's peaks are at each position: more than one where
+    reflections overlap (eg. CeO2 333 / 511)"""
+    return np.abs(positions[:, None] - found.peak_positions[None, :]) < 1e-6
 
 
 def test_a_phase_from_its_cell_has_the_space_groups_lattice():
@@ -67,7 +67,7 @@ def test_a_phase_from_its_cell_has_the_space_groups_lattice():
 def test_systematic_absences_come_from_the_space_group():
     """Fd-3m: F centring and the d glide forbid 100, 200 and 420. 222 is
     allowed by the space group (only Si's site makes it ~0), so it stays"""
-    _, peaks = HklPhase.from_cell("Fd-3m", 5.43).geometry(wavelength=1.0)
+    peaks = HklPhase.from_cell("Fd-3m", 5.43).all_peaks(wavelength=1.0).names
     assert {"1 1 1", "2 2 0", "3 1 1", "2 2 2", "4 0 0"} <= set(peaks)
     assert not {"1 0 0", "2 0 0", "4 2 0"} & set(peaks)
 
@@ -101,15 +101,18 @@ def test_fits_a_calculated_pattern(method):
     # each intensity is the one the pattern was calculated with
     assert model.profile is not None and truth.profile is not None
     found, calculated = model.profile.phases[0], truth.profile.phases[0]
-    keep = indexed(calculated)
-    inside = (found.peak_positions > 12) & (found.peak_positions < 78)
+    inside = (calculated.peak_positions > 12) & (calculated.peak_positions < 78)
+    at = near(found, calculated.peak_positions[inside])
     np.testing.assert_allclose(
-        found.peak_intensities[inside],
-        calculated.peak_intensities[keep][inside],
-        rtol=1e-5,
+        at @ found.peak_intensities, calculated.peak_intensities[inside], rtol=1e-5
     )
-    # and the |F| are the structure's, on another scale
-    ratio = found.structure_factors[inside] / calculated.structure_factors[keep][inside]
+    # and, where no reflections overlap, the |F| are the structure's, on
+    # another scale
+    single = at.sum(axis=1) == 1
+    assert (~single).any() and single.sum() > 10
+    ratio = (at[single] @ found.structure_factors) / calculated.structure_factors[
+        inside
+    ][single]
     np.testing.assert_allclose(ratio, ratio[0], rtol=1e-5)
 
 

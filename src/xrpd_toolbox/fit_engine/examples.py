@@ -1,6 +1,6 @@
 """Worked examples, on the data and cifs in the repository (also run as
 tests, see tests/test_examples.py): Rietveld refinements of silicon and of
-GdOHCO3, each step by step."""
+GdOHCO3, and a Le Bail fit of GdOHCO3, each step by step."""
 
 from pathlib import Path
 
@@ -10,7 +10,7 @@ from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ, FCJPseudoVoigt
-from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
+from xrpd_toolbox.fit_engine.phases import HklPhase, Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile_corrections import (
     MarchDollase,
     Microstructure,
@@ -196,6 +196,58 @@ def refine_gdohco3() -> PatternRefinement:
     return model
 
 
+def le_bail_gdohco3() -> PatternRefinement:
+    """The GdOHCO3 data again, as if its structure were unknown: a Le Bail
+    fit from the space group and cell alone, eg. to refine the cell from
+    indexing or to extract intensities for structure solution. It fits better
+    than the Rietveld refinement: every peak has an intensity of its own.
+
+    Le Bail needs a good start (see HklPhase): a cell as accurate as indexing
+    gives (here the Rietveld refinement's, to two decimals), broad peaks to
+    begin with, and a smooth background (degree 12 rather than 21: with free
+    intensities a wiggly background trades off against the peaks, and
+    the fit stalls at Rwp ~7%)"""
+    data = ScatteringData.from_xye(
+        REPO / "tests" / "data" / "cw_xrd" / "GdOHCO3.xy",
+        wavelength=1.5406,
+        x_unit="tth",
+        data_type="xray",
+    )
+
+    irf = TCHZ()
+    irf.w.set_value(0.05)  # broad peaks, to catch the observed ones
+    phase = HklPhase.from_cell("P 21 21 21", 7.08, 4.88, 8.45, name="GdOHCO3")
+    model = PatternRefinement(
+        data=data,
+        background=ChebyshevBackground.estimate(data.x, data.y, degree=12),
+        phases=Phases([phase]),
+        irf=irf,
+        # only corrections that move or shape peaks: the extracted intensities
+        # absorb intensity corrections (polarisation, texture...)
+        corrections=[SystematicShifts()],
+    )
+
+    def step(*parameters) -> None:
+        """Refine these too (with everything from the earlier steps)"""
+        model.refine_parameters(*parameters)
+        model.refine_model(verbose=False, cycles=5)
+        print(f"{len(model.free_parameters())} free, Rwp {model.rwp:.3f}%")
+
+    model.refine_none()
+
+    step(model.zero_offset, model.background, irf.w)
+    step(phase.lattice)
+    # then narrow the peaks to their true shape
+    step(irf.u)
+    step(irf.x, irf.y)
+    shifts = model.get_correction(SystematicShifts)
+    step(shifts.sycos, shifts.sysin)
+    step(irf.p1, irf.p2)
+
+    print(model.get_refinement_parameters())
+    return model
+
+
 if __name__ == "__main__":
     OUTPUTS = REPO.parent / "outputs"
 
@@ -204,6 +256,10 @@ if __name__ == "__main__":
     # model.save(OUTPUTS / "silicon.toml")
     # PatternRefinement.load(OUTPUTS / "silicon.toml").plot()
 
-    model = refine_gdohco3()
-    model.save(OUTPUTS / "GDOHCO3.toml")
+    # model = refine_gdohco3()
+    # model.save(OUTPUTS / "GDOHCO3.toml")
+    # model.plot()
+
+    model = le_bail_gdohco3()
+    model.save(OUTPUTS / "GDOHCO3_lebail.toml")
     model.plot()
