@@ -128,7 +128,7 @@ def test_le_bail_intensities_are_never_refined_by_least_squares():
     model = hkl_model(rietveld_pattern().calculate_profile())
     phase = model.phase_as(0, HklPhase)
     model.refine_all()
-    model.refine_model(verbose=False, max_nfev=5, cycles=1)
+    model.refine_model(verbose=False, max_nfev=5)
     assert phase.intensities is not None
     assert not phase.intensities.refine.any()
 
@@ -155,11 +155,9 @@ def test_a_rietveld_phase_and_an_hkl_phase_together():
 def test_intensity_corrections_are_absorbed_by_the_extracted_intensities():
     y = rietveld_pattern().calculate_profile()
     plain = hkl_model(y, corrections=[])
-    plain.extract_intensities(iterations=10)
     polarised = hkl_model(
         y, corrections=[Polarisation(fraction=Parameter(0.3, refine=False))]
     )
-    polarised.extract_intensities(iterations=10)
 
     assert plain.profile is not None and polarised.profile is not None
     np.testing.assert_allclose(
@@ -170,7 +168,6 @@ def test_intensity_corrections_are_absorbed_by_the_extracted_intensities():
 @pytest.mark.parametrize("extension", [".json", ".toml", ".yaml"])
 def test_extracted_intensities_are_saved_and_loaded(tmp_path, extension):
     model = hkl_model(rietveld_pattern().calculate_profile())
-    model.extract_intensities()
     saved = tmp_path / f"model{extension}"
     model.save(saved)
     loaded = PatternRefinement.load(saved)

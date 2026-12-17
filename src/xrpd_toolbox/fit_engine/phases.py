@@ -13,7 +13,7 @@ for another kind: it is saved and loaded like the built-in ones (see
 Component).
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, NamedTuple, TypeVar
 
@@ -182,10 +182,11 @@ class HklPhase(Phase):
     systematic absences) follow from them, and each has its own intensity.
 
     method chooses where the intensities come from:
-        "le_bail"   extracted from the data between least-squares cycles (Le
-                    Bail, Duroy & Fourquet, Mat. Res. Bull. 23, 447 (1988)):
-                    see PatternRefinement.extract_intensities. Never refined
-                    by least squares
+        "le_bail"   extracted from the data between the iterations of a
+                    refinement (Le Bail, Duroy & Fourquet, Mat. Res. Bull.
+                    23, 447 (1988)): see PatternRefinement.after_iteration.
+                    They are not parameters, so never refined by least
+                    squares
         "pawley"    refined by least squares, like any other parameter (after
                     a first extraction for a start)
 
@@ -260,6 +261,16 @@ class HklPhase(Phase):
         raise NotImplementedError(
             "HKL Phases cannot be saved to a cif, because they have no structure"
         )
+
+    def iter_leaves(
+        self, prefix=()
+    ) -> Iterator[tuple[tuple, Parameter | ParameterArray]]:
+        """Every Parameter, except Le Bail intensities: extracted, never
+        refined (so refine_all, refine_parameters... leave them alone)"""
+        for path, leaf in super().iter_leaves(prefix):
+            if self.method == "le_bail" and leaf is self.intensities:
+                continue
+            yield path, leaf
 
     def all_peaks(self, wavelength: float) -> HklPeaks:
         """Every allowed peak (see HklPeaks), indexed or not"""

@@ -412,6 +412,14 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
     def calculate_profile(self):
         raise NotImplementedError("Must implmenet calculate_profile for Model subclass")
 
+    def after_iteration(self) -> None:
+        """Called by refine_model before the solver starts, after each of its
+        iterations (at the values it accepted) and at the end: update what is
+        fitted to the data but not refined by least squares (eg. Le Bail
+        intensities, see PatternRefinement). Between calls it is fixed, so
+        every evaluation within an iteration sees the same. Nothing by
+        default."""
+
     def peak_positions(self) -> np.ndarray | None:
         """Positions (in data x units) to mark as peak ticks on refinement plots.
 
@@ -701,6 +709,7 @@ def _refine(
 
     x0 = table.free_values()
     lower, upper = table.free_bounds()
+    model.after_iteration()
     y_obs = np.asarray(model.data.y, dtype=float)
 
     y_obs_error = getattr(model.data, "e", None)
@@ -719,6 +728,11 @@ def _refine(
         n_parameters=n_parameters,
         y_obs_error=model.data.e,
     )
+
+    def _after_iteration(x: np.ndarray) -> None:
+        """The solver's callback, at the values it accepted"""
+        table.set_free(x)
+        model.after_iteration()
 
     def _evaluate(x: np.ndarray) -> np.ndarray:
         table.set_free(x)
@@ -788,6 +802,8 @@ def _refine(
 
             if method != "least_squares":
                 solver_kwargs["method"] = method
+            if method != "lm":  # which takes no callback
+                solver_kwargs["callback"] = _after_iteration
 
             result = optimize.least_squares(_evaluate, **solver_kwargs)
         else:
@@ -807,11 +823,16 @@ def _refine(
                 method=method,
                 bounds=minimize_bounds,
                 options=minimize_options,
+                callback=_after_iteration,
                 **kwargs,
             )
 
         x_final = np.asarray(result.x, dtype=float)
         table.set_free(x_final)
+        # the model as refined: the solver's last evaluation may have been
+        # at other values (eg. a step for the Jacobian)
+        model.after_iteration()
+        model.calculate_profile()
 
         covariance = _covariance(result, n_points=len(y_obs))
         if covariance is not None:

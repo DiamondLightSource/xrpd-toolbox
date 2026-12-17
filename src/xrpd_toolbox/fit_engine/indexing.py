@@ -1190,6 +1190,7 @@ if __name__ == "__main__":
     # well the cell and space group account for every peak
 
     phase = HklPhase.from_cell(result.spacegroup, *result.cell)
+
     irf = TCHZ()
     shifts = SystematicShifts(sycos=Parameter(value=result.displacement))
     model = PatternRefinement(
@@ -1210,6 +1211,6 @@ if __name__ == "__main__":
         (irf.u, irf.x, irf.y),
     ):
         model.refine_parameters(*parameters)
-        model.refine_model(verbose=False, cycles=1, plot=True)
+        model.refine_model(verbose=False, plot=True)
     print(f"\nLe Bail Rwp: {model.rwp:.2f}%")
     model.plot()

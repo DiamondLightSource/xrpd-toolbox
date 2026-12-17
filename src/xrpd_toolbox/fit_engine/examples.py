@@ -230,7 +230,7 @@ def le_bail_gdohco3() -> PatternRefinement:
     def step(*parameters) -> None:
         """Refine these too (with everything from the earlier steps)"""
         model.refine_parameters(*parameters)
-        model.refine_model(verbose=False, cycles=5)
+        model.refine_model(verbose=False)
         print(f"{len(model.free_parameters())} free, Rwp {model.rwp:.3f}%")
 
     model.refine_none()
