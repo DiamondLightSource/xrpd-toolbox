@@ -577,7 +577,7 @@ class Structure(RefinementBaseModel):
         self,
         wavelength: float | int = 1.5406,
         mode: CrystalType = "powder",
-        radiation: DataType = "xray",
+        radiation: str = "xray",
         multiplicity_method: bool = False,
     ) -> "CalculatedReflections":
         """The reflections, merged into peaks: see CalculatedReflections.

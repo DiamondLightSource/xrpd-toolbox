@@ -1341,12 +1341,12 @@ class XYEData(XRPDBaseModel):
 # but the type of radiation is inherently linked to data... so multi phase/radia stuff
 class ScatteringData(XYEData):
     x_unit: XUnit = "tth"  # type: ignore[override]
-    data_type: DataType = "xray"
     wavelength: Parameter  # for x-ray or CW neutron data
+    radiation_type: str
 
     @model_validator(mode="after")
     def validate_data_units(self):
-        if self.data_type == "xray":
+        if self.radiation_type == "xray":
             assert self.x_unit != "tof", "x_unit cannot be 'tof' for xray data"
 
         return self
@@ -1356,7 +1356,7 @@ class ScatteringData(XYEData):
         plt.errorbar(self.x, self.y, yerr=self.e, fmt="o", label="Data")
         plt.xlabel(f"{self.x_unit}")
         plt.ylabel("Intensity (a.u.)")
-        plt.title(f"Scattering Data ({self.data_type})")
+        plt.title(f"Scattering Data ({self.radiation_type})")
 
         if show:
             plt.legend()
@@ -1369,7 +1369,7 @@ class ScatteringData(XYEData):
         cls,
         filepath: str | Path,
         x_unit: XUnit,
-        data_type: DataType,
+        radiation_type: str,
         wavelength: float | Parameter,
     ) -> ScatteringData:
         """Loads scattering data from a CSV file. The file should have 3 (or 2) columns:
@@ -1394,7 +1394,7 @@ class ScatteringData(XYEData):
             y=y,
             e=e,
             x_unit=x_unit,
-            data_type=data_type,
+            radiation_type=radiation_type,
             wavelength=wavelength,
             filepath=str(filepath),
         )
@@ -1404,7 +1404,7 @@ class ScatteringData(XYEData):
         cls,
         filepath: str | Path,
         x_unit: XUnit,
-        data_type: DataType,
+        radiation_type: str,
         wavelength: float | Parameter,
     ) -> ScatteringData:
         """Loads scattering data from a .xy or .dat file.
@@ -1430,7 +1430,7 @@ class ScatteringData(XYEData):
             y=y,
             e=e,
             x_unit=x_unit,
-            data_type=data_type,
+            radiation_type=radiation_type,
             wavelength=wavelength,
             filepath=str(filepath),
         )

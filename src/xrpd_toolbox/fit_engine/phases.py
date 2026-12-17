@@ -105,7 +105,7 @@ class RietveldPhase(Phase):
 
     def phase_profile(self, data: ScatteringData, zero_offset: float) -> PhaseProfile:
         reflections = self.structure.calculate_reflections(
-            float(data.wavelength), radiation=data.data_type
+            float(data.wavelength), radiation=data.radiation_type
         )
         return PhaseProfile(
             name=self.name,

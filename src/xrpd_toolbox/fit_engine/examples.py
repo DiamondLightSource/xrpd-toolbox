@@ -32,7 +32,7 @@ def refine_silicon() -> PatternRefinement:
     data = ScatteringData.from_xye(
         REPO / "tests" / "data" / "i11" / "1410696_summed_mythen3.xye",
         x_unit="tth",
-        data_type="xray",
+        radiation_type="xray",
         wavelength=Parameter(value=beam_energy_to_wavelength(15), bounds=[0, np.inf]),
     )
     # below ~3 deg the data is direct beam / beamstop scatter, which no
@@ -131,7 +131,7 @@ def refine_gdohco3() -> PatternRefinement:
         REPO / "tests" / "data" / "cw_xrd" / "GdOHCO3.xy",
         wavelength=1.5406,  # Cu K-alpha1: a laboratory source, fixed
         x_unit="tth",
-        data_type="xray",
+        radiation_type="xray",
     )
 
     irf = TCHZ()
@@ -211,7 +211,7 @@ def le_bail_gdohco3() -> PatternRefinement:
         REPO / "tests" / "data" / "cw_xrd" / "GdOHCO3.xy",
         wavelength=1.5406,
         x_unit="tth",
-        data_type="xray",
+        radiation_type="xray",
     )
 
     irf = TCHZ()
