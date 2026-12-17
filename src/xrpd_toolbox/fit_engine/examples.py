@@ -234,8 +234,10 @@ def le_bail_gdohco3() -> PatternRefinement:
         print(f"{len(model.free_parameters())} free, Rwp {model.rwp:.3f}%")
 
     model.refine_none()
+    assert phase.intensities is not None
 
-    step(model.zero_offset, model.background, irf.w)
+    # the intensities are extracted throughout (fix them to freeze them)
+    step(phase.intensities, model.zero_offset, model.background, irf.w)
     step(phase.lattice)
     # then narrow the peaks to their true shape
     step(irf.u)

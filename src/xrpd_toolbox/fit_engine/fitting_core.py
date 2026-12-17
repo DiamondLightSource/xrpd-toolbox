@@ -414,11 +414,17 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
 
     def after_iteration(self) -> None:
         """Called by refine_model before the solver starts, after each of its
-        iterations (at the values it accepted) and at the end: update what is
-        fitted to the data but not refined by least squares (eg. Le Bail
-        intensities, see PatternRefinement). Between calls it is fixed, so
-        every evaluation within an iteration sees the same. Nothing by
+        iterations (at the values it accepted) and at the end: update the
+        refined parameters of extracted_parameters, fitted to the data but not
+        by least squares (eg. Le Bail intensities, see PatternRefinement).
+        Between calls they are fixed, so every evaluation within an iteration
+        sees the same. Nothing by default."""
+
+    def extracted_parameters(self) -> list[Parameter | ParameterArray]:
+        """Parameters refined by after_iteration, never by least squares:
+        their refine flags say which after_iteration updates. None by
         default."""
+        return []
 
     def peak_positions(self) -> np.ndarray | None:
         """Positions (in data x units) to mark as peak ticks on refinement plots.
@@ -701,11 +707,25 @@ def _refine(
     """One refinement of every parameter set to refine (see Model.refine_model)"""
     # every parameter of the model in one table: a step is one numpy assignment
     table = bind_parameters(model)
+    extracted = [
+        leaf.storage.start + np.arange(leaf.storage.length)
+        if isinstance(leaf, ParameterArray)
+        else np.array([leaf.storage.start + leaf.offset])
+        for leaf in model.extracted_parameters()
+    ]
+    n_extracted = sum(int(table.refine[rows].sum()) for rows in extracted if len(rows))
+    if extracted:
+        table.free = np.setdiff1d(table.free, np.concatenate(extracted))
     names = table.free_names
     n_parameters = len(names)
 
     if not n_parameters:
-        raise ValueError("No refinable parameters found")
+        if not n_extracted:
+            raise ValueError("No refinable parameters found")
+        # nothing for least squares: only extract
+        model.after_iteration()
+        model.calculate_profile()
+        return {}, model, optimize.OptimizeResult(x=np.empty(0), success=True)
 
     x0 = table.free_values()
     lower, upper = table.free_bounds()

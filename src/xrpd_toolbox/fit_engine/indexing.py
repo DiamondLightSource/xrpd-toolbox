@@ -1202,11 +1202,27 @@ if __name__ == "__main__":
         zero_offset=Parameter(value=result.zero_offset, bounds=[-10, 10]),
     )
     model.refine_none()
+    assert phase.intensities is not None  # indexed when the model was made
+
+    # freeze at their last values
+    model.fix_parameters(phase.intensities)
+
+    # extract (Le Bail) or refine (Pawley) again
+    model.refine_parameters(phase.intensities)
+
     # the displacement (sycos) stays where indexing put it: over a wide 2θ
     # range the zero offset, sycos and the cell move the peaks almost alike,
     # and refined together they wander off to large, opposite shifts
+
+    irf.u.bounds = [-100, 1000]
+    irf.v.bounds = [-100, 1000]
+    irf.w.bounds = [-100, 1000]
+
+    irf.x.bounds = [-100, 1000]
+    irf.y.bounds = [-100, 1000]
+
     for parameters in (
-        (model.background, irf.w),
+        (phase.intensities, model.background, irf.w),
         (phase.lattice, model.zero_offset),
         (irf.u, irf.x, irf.y),
     ):

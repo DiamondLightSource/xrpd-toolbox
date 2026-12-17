@@ -97,10 +97,8 @@ def test_fits_a_calculated_pattern(method):
     model = hkl_model(truth.calculate_profile(), phase)
     a = float(phase.lattice.cell()[0])
     phase.lattice.a = LatticeParameter(a + 0.003)
-    model.refine_only(phase.lattice)
-    if method == "pawley":
-        assert phase.intensities is not None
-        model.refine_parameters(phase.intensities)
+    assert phase.intensities is not None
+    model.refine_only(phase.lattice, phase.intensities)
 
     model.refine_model(verbose=False)
 
@@ -124,13 +122,57 @@ def test_fits_a_calculated_pattern(method):
     np.testing.assert_allclose(ratio, ratio[0], rtol=1e-5)
 
 
-def test_le_bail_intensities_are_never_refined_by_least_squares():
+def test_le_bail_intensities_are_extracted_never_refined_by_least_squares():
     model = hkl_model(rietveld_pattern().calculate_profile())
     phase = model.phase_as(0, HklPhase)
-    model.refine_all()
-    model.refine_model(verbose=False, max_nfev=5)
     assert phase.intensities is not None
-    assert not phase.intensities.refine.any()
+    model.refine_all()
+
+    values, _, result = model.refine_model(verbose=False, max_nfev=5)
+
+    assert phase.intensities.refine.all()
+    assert not any("intensities" in name for name in values)
+    assert len(result.x) == len(values)
+
+
+def test_fixed_le_bail_intensities_keep_their_values():
+    """as in TOPAS or GSAS-II: only the intensities set to refine are
+    extracted, so fixing them freezes them"""
+    model = hkl_model(rietveld_pattern().calculate_profile())
+    phase = model.phase_as(0, HklPhase)
+    assert phase.intensities is not None
+    phase.lattice.a = LatticeParameter(float(phase.lattice.cell()[0]) + 0.003)
+    model.refine_only(phase.lattice, phase.intensities)
+    phase.intensities.value[:] = 1.0
+    phase.intensities.refine[0] = False
+
+    model.refine_model(verbose=False)
+    assert phase.intensities.value[0] == 1.0
+    assert (np.abs(phase.intensities.value[1:] - 1.0) > 0.1).all()
+
+    frozen = phase.intensities.value.copy()
+    model.refine_only(phase.lattice)
+    model.refine_model(verbose=False)
+    np.testing.assert_array_equal(phase.intensities.value, frozen)
+
+
+def test_only_le_bail_intensities_to_refine_are_extracted():
+    model = hkl_model(rietveld_pattern().calculate_profile())
+    phase = model.phase_as(0, HklPhase)
+    assert phase.intensities is not None
+    phase.intensities.value[:] = 1.0
+    model.refine_only(phase.intensities)
+
+    values, _, _ = model.refine_model(verbose=False)
+
+    assert values == {}
+    assert model.rwp < 0.01
+
+
+@pytest.mark.parametrize("method", ["le_bail", "pawley"])
+def test_a_phase_from_its_cell_or_cif_takes_a_method(method):
+    assert HklPhase.from_cell("Fd-3m", 5.43, method=method).method == method
+    assert HklPhase.from_cif(CIF_DIR / "CeO2.cif", method=method).method == method
 
 
 def test_a_rietveld_phase_and_an_hkl_phase_together():
@@ -142,7 +184,8 @@ def test_a_rietveld_phase_and_an_hkl_phase_together():
     model = hkl_model(truth.calculate_profile(), silicon, ceria)
     true_scale = float(truth.phase_as(0, RietveldPhase).scale)
     silicon.scale.set_value(3 * true_scale)
-    model.refine_only(silicon.scale)
+    assert ceria.intensities is not None
+    model.refine_only(silicon.scale, ceria.intensities)
 
     model.refine_model(verbose=False)
 

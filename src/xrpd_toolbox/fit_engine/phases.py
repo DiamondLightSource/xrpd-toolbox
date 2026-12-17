@@ -13,7 +13,7 @@ for another kind: it is saved and loaded like the built-in ones (see
 Component).
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, NamedTuple, TypeVar
 
@@ -179,16 +179,25 @@ def hkl_peaks(
 
 class HklPhase(Phase):
     """A phase known only by its space group and cell: its peaks (and their
-    systematic absences) follow from them, and each has its own intensity.
+    systematic absences) follow from them, and each has its own intensity, as
+    a TOPAS hkl_Is phase or a GSAS-II Pawley/Le Bail phase.
 
-    method chooses where the intensities come from:
+    method chooses how the intensities set to refine are fitted:
         "le_bail"   extracted from the data between the iterations of a
                     refinement (Le Bail, Duroy & Fourquet, Mat. Res. Bull.
-                    23, 447 (1988)): see PatternRefinement.after_iteration.
-                    They are not parameters, so never refined by least
-                    squares
-        "pawley"    refined by least squares, like any other parameter (after
-                    a first extraction for a start)
+                    23, 447 (1988)), never by least squares: see
+                    PatternRefinement.after_iteration. Fix them (eg.
+                    model.fix_parameters(phase.intensities)) to freeze them
+                    at their last values
+        "pawley"    refined by least squares, like any other parameter
+                    (Pawley, J. Appl. Cryst. 14, 357 (1981)), bounded to be
+                    positive
+
+    Either way the intensities are parameters with refine flags, all set when
+    the peaks are indexed, and every peak starts from one Le Bail extraction
+    when the refinement is made. refine_none, refine_only... fix them like any
+    other: refine them too (eg. model.refine_parameters(phase.intensities))
+    to keep fitting them.
 
     The peaks are fixed when the phase is first calculated: those within
     INDEX_MARGIN of the data, at the starting cell. To index them again (eg.
@@ -221,12 +230,15 @@ class HklPhase(Phase):
         alpha: float = 90.0,
         beta: float = 90.0,
         gamma: float = 90.0,
+        *,
+        method: Literal["le_bail", "pawley"] = "le_bail",
         **kwargs: Any,
     ) -> "HklPhase":
         """eg. HklPhase.from_cell("P 21 21 21", 7.03, 4.86, 8.47), from
         indexing. b and c are a unless given; the lattice holds only the cell
-        parameters the space group leaves free, all refined. kwargs: the other
-        fields, eg. method="pawley" """
+        parameters the space group leaves free, all refined. method: how the
+        intensities are fitted, "le_bail" or "pawley". kwargs: the other
+        fields, eg. name"""
         space_group = ITC_TABLES[spacegroup]
         cell = {
             "a": a,
@@ -243,16 +255,26 @@ class HklPhase(Phase):
                 for key, value in cell.items()
             }
         )
-        return cls(spacegroup=space_group.spacegroup, lattice=lattice, **kwargs)
+        return cls(
+            spacegroup=space_group.spacegroup, lattice=lattice, method=method, **kwargs
+        )
 
     @classmethod
-    def from_cif(cls, cif_filepath: str | Path, **kwargs: Any) -> "HklPhase":
-        """The space group and cell of a cif (its atoms are not used)"""
+    def from_cif(
+        cls,
+        cif_filepath: str | Path,
+        *,
+        method: Literal["le_bail", "pawley"] = "le_bail",
+        **kwargs: Any,
+    ) -> "HklPhase":
+        """The space group and cell of a cif (its atoms are not used). method:
+        how the intensities are fitted, "le_bail" or "pawley" """
         structure = Structure.load_from_cif(cif_filepath)
         return cls(
             name=structure.name or Path(cif_filepath).stem,
             spacegroup=structure.spacegroup,
             lattice=structure.lattice,
+            method=method,
             **kwargs,
         )
 
@@ -261,16 +283,6 @@ class HklPhase(Phase):
         raise NotImplementedError(
             "HKL Phases cannot be saved to a cif, because they have no structure"
         )
-
-    def iter_leaves(
-        self, prefix=()
-    ) -> Iterator[tuple[tuple, Parameter | ParameterArray]]:
-        """Every Parameter, except Le Bail intensities: extracted, never
-        refined (so refine_all, refine_parameters... leave them alone)"""
-        for path, leaf in super().iter_leaves(prefix):
-            if self.method == "le_bail" and leaf is self.intensities:
-                continue
-            yield path, leaf
 
     def all_peaks(self, wavelength: float) -> HklPeaks:
         """Every allowed peak (see HklPeaks), indexed or not"""
@@ -282,7 +294,7 @@ class HklPhase(Phase):
 
     def index(self, data: ScatteringData) -> None:
         """Fix the peaks: those within INDEX_MARGIN of the data, each starting
-        at intensity 1"""
+        at intensity 1 and set to refine"""
         peaks = self.all_peaks(float(data.wavelength))
         low = float(np.min(data.x)) - INDEX_MARGIN
         high = float(np.max(data.x)) + INDEX_MARGIN
@@ -291,7 +303,7 @@ class HklPhase(Phase):
         ]
         self.intensities = ParameterArray.from_array(
             np.ones(len(self.peaks)),
-            refine=self.method == "pawley",
+            refine=True,
             bounds=(0, np.inf),
         )
 

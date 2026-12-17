@@ -11,7 +11,7 @@ import numpy as np
 from pydantic import Field, computed_field
 from scipy import sparse
 
-from xrpd_toolbox.core import Parameter, ScatteringData
+from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
 from xrpd_toolbox.fit_engine.background import (
     Background,
     BackgroundType,
@@ -127,11 +127,10 @@ class PatternRefinement(Model[ScatteringData]):
             self.estimate_scale()
             for phase in self.phases.scales:
                 phase.initial_value = phase.value
-            # a start for the intensities of every HklPhase (those of a
-            # "le_bail" one are extracted again at every calculation)
+            # a start for every peak of every HklPhase, Le Bail or Pawley
             if hkl_phases := self.phases.of_type(HklPhase):
                 profile = self._calculate()
-                self._extract_intensities(profile, hkl_phases)
+                self._extract_intensities(profile, hkl_phases, every_peak=True)
                 self.profile = profile
 
     def phase_as(self, name_or_index: str | int, phase_type: type[PhaseT]) -> PhaseT:
@@ -213,12 +212,15 @@ class PatternRefinement(Model[ScatteringData]):
         )
 
     def _extract_intensities(
-        self, profile: Profile, phases: list[HklPhase] | None = None
+        self,
+        profile: Profile,
+        phases: list[HklPhase] | None = None,
+        every_peak: bool = False,
     ) -> None:
         """Share the observed intensity above the background between the
         peaks of each HklPhase of phases (by default those of method
         "le_bail"), in proportion to their calculated profiles (Le Bail et
-        al. 1988):
+        al. 1988), the peaks set to refine only unless every_peak:
 
             I_k <- I_k * sum_i(profile_k(x_i) * (y_obs - bkg) / (y_calc - bkg))
                          / sum_i(profile_k(x_i))
@@ -240,6 +242,12 @@ class PatternRefinement(Model[ScatteringData]):
             return
 
         shapes = [self._peak_shapes(profile, pp) for _, pp in extracted]
+        updated = [
+            np.ones(len(pp.peak_intensities), dtype=bool)
+            if every_peak or phase.intensities is None
+            else np.array(phase.intensities.refine, dtype=bool)
+            for phase, pp in extracted
+        ]
         intensities = [
             np.array(pp.peak_intensities, dtype=float) for _, pp in extracted
         ]
@@ -257,10 +265,12 @@ class PatternRefinement(Model[ScatteringData]):
             fitted = peaks > 1e-12 * max(float(peaks.max()), 1e-300)
             ratio = np.where(fitted, above_background / np.where(fitted, peaks, 1), 0)
             change = 0.0
-            for s, i, total in zip(shapes, intensities, shares, strict=True):
+            for s, i, total, update in zip(
+                shapes, intensities, shares, updated, strict=True
+            ):
                 weight = s.T @ fitted.astype(float)
                 share = np.ones_like(i)
-                np.divide(s.T @ ratio, weight, out=share, where=weight > 0)
+                np.divide(s.T @ ratio, weight, out=share, where=update & (weight > 0))
                 # never quite 0: it could never grow back
                 new = np.maximum(i * share, 1e-12)
                 change = max(change, float(np.max(np.abs(new - i) / new, initial=0)))
@@ -396,10 +406,22 @@ class PatternRefinement(Model[ScatteringData]):
 
         return profile
 
+    def extracted_parameters(self) -> list[Parameter | ParameterArray]:
+        """The intensities of every "le_bail" HklPhase: extracted from the
+        data (those set to refine), never refined by least squares"""
+        return [
+            phase.intensities
+            for phase in self.phases.of_type(HklPhase)
+            if phase.method == "le_bail" and phase.intensities is not None
+        ]
+
     def after_iteration(self) -> None:
-        """Extract the intensities of every "le_bail" HklPhase at the current
-        values (see Model.after_iteration): they follow the refinement,
-        fitted between its iterations"""
+        """Extract the intensities of every "le_bail" HklPhase that are set
+        to refine, at the current values (see Model.after_iteration): they
+        follow the refinement, fitted between its iterations. Those fixed
+        keep their values"""
+        if not any(np.any(leaf.refine) for leaf in self.extracted_parameters()):
+            return
         profile = self._calculate()
         self._extract_intensities(profile)
         self.profile = profile
