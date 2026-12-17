@@ -1342,7 +1342,7 @@ class XYEData(XRPDBaseModel):
 class ScatteringData(XYEData):
     x_unit: XUnit = "tth"  # type: ignore[override]
     wavelength: Parameter  # for x-ray or CW neutron data
-    radiation_type: str
+    radiation_type: DataType = "xray"
 
     @model_validator(mode="after")
     def validate_data_units(self):
@@ -1369,7 +1369,7 @@ class ScatteringData(XYEData):
         cls,
         filepath: str | Path,
         x_unit: XUnit,
-        radiation_type: str,
+        radiation_type: DataType,
         wavelength: float | Parameter,
     ) -> ScatteringData:
         """Loads scattering data from a CSV file. The file should have 3 (or 2) columns:
@@ -1404,7 +1404,7 @@ class ScatteringData(XYEData):
         cls,
         filepath: str | Path,
         x_unit: XUnit,
-        radiation_type: str,
+        radiation_type: DataType,
         wavelength: float | Parameter,
     ) -> ScatteringData:
         """Loads scattering data from a .xy or .dat file.

@@ -133,20 +133,10 @@ class TetragonalLattice(Lattice):
         return a, a, float(self.c), 90.0, 90.0, 90.0
 
 
-class TrigonalLattice(Lattice):
-    """a = b and alpha = beta = 90, gamma = 120 (hexagonal axes)"""
-
-    lattice_type: Literal["trigonal"] = "trigonal"
-    a: LatticeParameter
-    c: LatticeParameter
-
-    def cell(self) -> CellParameters:
-        a = float(self.a)
-        return a, a, float(self.c), 90.0, 90.0, 120.0
-
-
 class HexagonalLattice(Lattice):
-    """a = b and alpha = beta = 90, gamma = 120"""
+    """a = b and alpha = beta = 90, gamma = 120: hexagonal axes, the lattice
+    of hexagonal, trigonal and (as the symmetry tables give them, eg.
+    "R -3 m :H") rhombohedral space groups"""
 
     lattice_type: Literal["hexagonal"] = "hexagonal"
     a: LatticeParameter
@@ -158,7 +148,8 @@ class HexagonalLattice(Lattice):
 
 
 class RhombohedralLattice(Lattice):
-    """a = b = c and alpha = beta = gamma (rhombohedral axes)"""
+    """a = b = c and alpha = beta = gamma: rhombohedral axes, only for a cell
+    given on them (the symmetry tables put R groups on hexagonal axes)"""
 
     lattice_type: Literal["rhombohedral"] = "rhombohedral"
     a: LatticeParameter
@@ -185,7 +176,6 @@ LatticeType = Annotated[
     | MonoclinicLattice
     | OrthorhombicLattice
     | TetragonalLattice
-    | TrigonalLattice
     | HexagonalLattice
     | RhombohedralLattice
     | CubicLattice,
@@ -193,23 +183,25 @@ LatticeType = Annotated[
 ]
 
 
-def crystal_lattice_factory(crystal_class: str):
+def crystal_lattice_factory(crystal_class: str, gamma: float | None = None):
+    """The Lattice class of a crystal class. Trigonal and rhombohedral (R)
+    cells are on hexagonal axes, as the symmetry tables give them, unless
+    gamma says the cell is on rhombohedral axes (gamma != 120)"""
     class_str = str(crystal_class).lower()
+    on_rhombohedral_axes = gamma is not None and not np.isclose(gamma, 120)
 
     if class_str == "cubic":
         return CubicLattice
-    elif class_str == "hexagonal":
+    elif class_str in ("hexagonal", "trigonal"):
         return HexagonalLattice
     elif class_str == "monoclinic":
         return MonoclinicLattice
     elif class_str == "orthorhombic":
         return OrthorhombicLattice
     elif class_str == "rhombohedral":
-        return RhombohedralLattice
+        return RhombohedralLattice if on_rhombohedral_axes else HexagonalLattice
     elif class_str == "tetragonal":
         return TetragonalLattice
-    elif class_str == "trigonal":
-        return TrigonalLattice
     elif class_str == "triclinic":
         return TriclinicLattice
     else:

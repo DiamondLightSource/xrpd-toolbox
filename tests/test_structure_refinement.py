@@ -193,7 +193,7 @@ def rietveld(*corrections) -> PatternRefinement:
         y=y,
         x_unit="tth",
         wavelength=Parameter(0.8),
-        radiation_type="x-ray",
+        radiation_type="xray",
     )
     return PatternRefinement(
         data=data,

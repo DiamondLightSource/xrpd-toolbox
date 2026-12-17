@@ -843,7 +843,7 @@ def cif_to_structure(cif_filepath: str | Path) -> Structure:
     crystal_class = sg["crystal_class"]
 
     # the cell is refined, the atoms fixed (see Atom)
-    latticecls = crystal_lattice_factory(crystal_class)
+    latticecls = crystal_lattice_factory(crystal_class, lattice.get("gamma"))
     lattice = latticecls.model_validate(
         {
             name: LatticeParameter(value) if name in "abc" else Parameter(value)

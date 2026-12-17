@@ -11,6 +11,7 @@ from xrpd_toolbox.core import Parameter, ScatteringData
 from xrpd_toolbox.fit_engine.background import ConstantBackground
 from xrpd_toolbox.fit_engine.lattice import (
     CubicLattice,
+    HexagonalLattice,
     LatticeParameter,
     OrthorhombicLattice,
 )
@@ -62,6 +63,13 @@ def test_a_phase_from_its_cell_has_the_space_groups_lattice():
 
     cubic = HklPhase.from_cell("Fd-3m", 5.43)
     assert isinstance(cubic.lattice, CubicLattice)
+
+    # R groups are on hexagonal axes, as the symmetry tables give them
+    rhombohedral = HklPhase.from_cell("R-3m", 10.49, c=3.99, gamma=120)
+    assert isinstance(rhombohedral.lattice, HexagonalLattice)
+    assert rhombohedral.lattice.cell() == pytest.approx(
+        (10.49, 10.49, 3.99, 90, 90, 120)
+    )
 
 
 def test_systematic_absences_come_from_the_space_group():

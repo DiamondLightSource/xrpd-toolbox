@@ -89,7 +89,7 @@ def test_surface_roughness_starts_smooth_and_corrects_the_intensities():
     )
 
 
-def make_model(data_type: DataType = "xray", **kwargs) -> PatternRefinement:
+def make_model(radiation_type: DataType = "xray", **kwargs) -> PatternRefinement:
     x = np.linspace(10, 80, 7001)
     data = ScatteringData(
         title="test",
@@ -97,7 +97,7 @@ def make_model(data_type: DataType = "xray", **kwargs) -> PatternRefinement:
         y=np.ones_like(x),
         x_unit="tth",
         wavelength=Parameter(0.8, refine=False),
-        data_type=data_type,
+        radiation_type=radiation_type,
     )
     return PatternRefinement(data=data, phases=Phases.from_cif(SI), **kwargs)
 

@@ -50,7 +50,7 @@ def test_refine_silicon_save_reload_and_refine_again(tmp_path: Path):
     data = ScatteringData.from_xye(
         str(DATA_FILE),
         x_unit="tth",
-        data_type="xray",
+        radiation_type="xray",
         wavelength=Parameter(value=wavelength, refine=False),
     )
 
@@ -99,7 +99,7 @@ def test_refine_silicon_save_reload_and_refine_again(tmp_path: Path):
 )
 def test_profile_is_stored_and_saved(tmp_path: Path):
     data = ScatteringData.from_xye(
-        DATA_FILE, x_unit="tth", data_type="xray", wavelength=0.8266
+        DATA_FILE, x_unit="tth", radiation_type="xray", wavelength=0.8266
     ).trim_data(x_min=5)
     model = PatternRefinement(
         data=data,
@@ -136,7 +136,7 @@ def test_profile_is_stored_and_saved(tmp_path: Path):
 )
 def test_two_phase_refinement(tmp_path: Path):
     data = ScatteringData.from_xye(
-        DATA_FILE, x_unit="tth", data_type="xray", wavelength=0.8266
+        DATA_FILE, x_unit="tth", radiation_type="xray", wavelength=0.8266
     ).trim_data(x_min=5)
     model = PatternRefinement(
         data=data,
@@ -180,7 +180,7 @@ def test_two_phase_refinement(tmp_path: Path):
 )
 def test_refine_silicon_with_other_peak_shapes(tmp_path: Path, irf_cls):
     data = ScatteringData.from_xye(
-        DATA_FILE, x_unit="tth", data_type="xray", wavelength=0.8266
+        DATA_FILE, x_unit="tth", radiation_type="xray", wavelength=0.8266
     ).trim_data(x_min=5)
     model = PatternRefinement(
         data=data,

@@ -15,7 +15,6 @@ from xrpd_toolbox.fit_engine.lattice import (
     RhombohedralLattice,
     TetragonalLattice,
     TriclinicLattice,
-    TrigonalLattice,
     crystal_lattice_factory,
 )
 
@@ -82,10 +81,6 @@ def test_lattice_radian_conversions_and_matrix():
             (2.0, 2.0, 5.0, 90, 90, 120),
         ),
         (
-            TrigonalLattice(a=LatticeParameter(2.5), c=LatticeParameter(5.0)),
-            (2.5, 2.5, 5.0, 90, 90, 120),
-        ),
-        (
             RhombohedralLattice(
                 a=LatticeParameter(4.0), alpha=Parameter(100.0, refine=False)
             ),
@@ -122,15 +117,25 @@ def test_only_free_parameters_are_stored():
         ("hexagonal", HexagonalLattice),
         ("monoclinic", MonoclinicLattice),
         ("orthorhombic", OrthorhombicLattice),
-        ("rhombohedral", RhombohedralLattice),
+        ("rhombohedral", HexagonalLattice),
         ("tetragonal", TetragonalLattice),
-        ("trigonal", TrigonalLattice),
+        ("trigonal", HexagonalLattice),
         ("triclinic", TriclinicLattice),
     ],
 )
 def test_crystal_lattice_factory_returns_expected_class(crystal_class, expected_type):
     lattice_cls = crystal_lattice_factory(crystal_class.upper())
     assert lattice_cls is expected_type
+
+
+@pytest.mark.parametrize(
+    "gamma,expected_type",
+    [(None, HexagonalLattice), (120.0, HexagonalLattice), (80.0, RhombohedralLattice)],
+)
+def test_rhombohedral_cells_are_on_hexagonal_axes_unless_gamma_says_not(
+    gamma, expected_type
+):
+    assert crystal_lattice_factory("rhombohedral", gamma) is expected_type
 
 
 def test_crystal_lattice_factory_raises_for_unknown_class():
@@ -142,7 +147,6 @@ LATTICE_CASES = [
     (CubicLattice, {"a": 5.43}, ["a"]),
     (TetragonalLattice, {"a": 3.0, "c": 5.0}, ["a", "c"]),
     (HexagonalLattice, {"a": 3.0, "c": 5.0}, ["a", "c"]),
-    (TrigonalLattice, {"a": 3.0, "c": 5.0}, ["a", "c"]),
     (RhombohedralLattice, {"a": 4.0, "alpha": 80.0}, ["a", "alpha"]),
     (OrthorhombicLattice, {"a": 2.0, "b": 3.0, "c": 4.0}, ["a", "b", "c"]),
     (

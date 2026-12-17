@@ -342,18 +342,18 @@ def test_scattering_data_from_xye_and_fullprof(tmp_path: Path):
     xye_file.write_text("1 2 0.1\n2 3 0.2\n")
 
     scattering = ScatteringData.from_xye(
-        str(xye_file), x_unit="tth", data_type="xray", wavelength=1.54
+        str(xye_file), x_unit="tth", radiation_type="xray", wavelength=1.54
     )
     assert isinstance(scattering, ScatteringData)
     assert scattering.x_unit == "tth"
-    assert scattering.data_type == "xray"
+    assert scattering.radiation_type == "xray"
     assert float(scattering.wavelength) == pytest.approx(1.54)
 
     fullprof_file = tmp_path / "data.dat"
     fullprof_file.write_text("header\n1 2 0.1\n2 3 0.2\n")
 
     fullprof_data = ScatteringData.from_fullprof(
-        str(fullprof_file), x_unit="tth", data_type="xray", wavelength=2.0
+        str(fullprof_file), x_unit="tth", radiation_type="xray", wavelength=2.0
     )
     assert isinstance(fullprof_data, ScatteringData)
     assert fullprof_data.e is not None
@@ -370,7 +370,7 @@ def _scattering_data() -> ScatteringData:
         y=x * 10,
         e=np.sqrt(x + 1),
         x_unit="tth",
-        data_type="xray",
+        radiation_type="xray",
         wavelength=Parameter(value=0.8, refine=False),
     )
 

@@ -43,6 +43,7 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     Polarisation,
     ProfileCorrection,
     ProfileCorrectionType,
+    UnpolarisedXrays,
 )
 
 CorrectionT = TypeVar("CorrectionT", bound=ProfileCorrection)
@@ -64,9 +65,12 @@ START_MAX_H_L_RATIO = 0.5
 
 
 def _default_corrections(data: ScatteringData) -> list[ProfileCorrectionType]:
-    """Polarisation for x-rays (a synchrotron-like 0.95), nothing for neutrons"""
-    if data.data_type in ("xray", "lab-xray"):
+    """Polarisation for x-rays: synchrotron-like 0.95, or unpolarised (0.5)
+    for a laboratory source; nothing for neutrons"""
+    if data.radiation_type == "xray":
         return [Polarisation()]
+    if data.radiation_type == "lab-xray":
+        return [UnpolarisedXrays.model_copy(deep=True)]
     return []
 
 

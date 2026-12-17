@@ -235,7 +235,8 @@ class HklPhase(Phase):
             "beta": beta,
             "gamma": gamma,
         }
-        lattice = crystal_lattice_factory(space_group["crystal_class"]).model_validate(
+        lattice_class = crystal_lattice_factory(space_group["crystal_class"], gamma)
+        lattice = lattice_class.model_validate(
             {
                 key: LatticeParameter(value) if key in "abc" else Parameter(value)
                 for key, value in cell.items()
