@@ -188,7 +188,12 @@ def rietveld(*corrections) -> PatternRefinement:
     x = np.linspace(10, 60, 2001)
     y = 100 + 0.5 * x
     data = ScatteringData(
-        title="test", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8)
+        title="test",
+        x=x,
+        y=y,
+        x_unit="tth",
+        wavelength=Parameter(0.8),
+        radiation_type="x-ray",
     )
     return PatternRefinement(
         data=data,
