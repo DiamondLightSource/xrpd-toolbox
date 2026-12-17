@@ -33,7 +33,7 @@ from xrpd_toolbox.fit_engine.intensity_corrections import (
     polarisation_factor,
     surface_roughness,
 )
-from xrpd_toolbox.fit_engine.profile import Profile
+from xrpd_toolbox.fit_engine.profile import PhaseProfile, Profile
 
 
 class ProfileCorrection(Component):
@@ -171,6 +171,24 @@ class SystematicShifts(ProfileCorrection):
         return float(self.sycos) * np.cos(theta) + float(self.sysin) * np.sin(2 * theta)
 
 
+def cos_to_axis(
+    phase: PhaseProfile, axis: tuple[int, int, int]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """|cos| of the angle between each reflection's scattering vector (every
+    hkl of every peak, in order) and the normal to the planes axis, with
+    where each peak's reflections start and how many it has: a per-reflection
+    quantity f becomes per peak with np.add.reduceat(f, starts) / counts"""
+    matrix = phase.reciprocal_lattice_matrix
+    normal = np.asarray(axis, dtype=float) @ matrix
+    q = np.concatenate(phase.hkl) @ matrix
+    cos_alpha = np.abs(q @ normal) / (
+        np.linalg.norm(q, axis=1) * np.linalg.norm(normal)
+    )
+    counts = np.array([len(h) for h in phase.hkl])
+    starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
+    return np.minimum(cos_alpha, 1), starts, counts
+
+
 class Microstructure(ProfileCorrection):
     """Sample broadening from the crystallite size and microstrain, added to
     the IRF's widths (FWHM, degrees 2theta):
@@ -179,6 +197,18 @@ class Microstructure(ProfileCorrection):
         strain: Gaussian, 4 strain tan(theta)
 
     size is the crystallite size in nm, strain the (dimensionless) microstrain.
+
+    The size is isotropic unless size_along_axis is given: then the
+    crystallites are ellipsoids of revolution (needles or plates), of size
+    size_along_axis along the normal to the planes axis and size across it
+    (uniaxial, as in GSAS-II). A reflection at angle phi to the axis sees
+
+        1 / size(phi)^2 = cos^2(phi) / size_along_axis^2 + sin^2(phi) / size^2
+
+    averaged over each peak's reflections. The axis should be a symmetry axis
+    of the phase (eg. c of a hexagonal or tetragonal cell): give the
+    correction to that phase's corrections.
+
     Needs an IRF with Thompson-Cox-Hastings widths (eg. TCHZ, FCJ), whose x and
     y (and u) are then the instrument's alone: fix them, eg. from a standard."""
 
@@ -187,12 +217,23 @@ class Microstructure(ProfileCorrection):
     size: Parameter = Parameter(value=1000, bounds=[1, np.inf])
     # not 0, where the Gaussian width doesn't change with it
     strain: Parameter = Parameter(value=1e-4, bounds=[0, np.inf])
+    size_along_axis: Parameter | None = None
+    axis: tuple[int, int, int] = (0, 0, 1)
     scherrer_constant: float = 0.9
+
+    def inverse_size(self, phase: PhaseProfile) -> np.ndarray | float:
+        """1 / the size (Angstrom) each peak sees"""
+        across = 10 * float(self.size)
+        if self.size_along_axis is None:
+            return 1 / across
+        along = 10 * float(self.size_along_axis)
+        cos_phi, starts, counts = cos_to_axis(phase, self.axis)
+        inverse = np.sqrt((cos_phi / along) ** 2 + (1 - cos_phi**2) / across**2)
+        return np.add.reduceat(inverse, starts) / counts
 
     def apply(self, profile: Profile) -> None:
         if profile.wavelength is None:
             raise ValueError("Microstructure needs the profile's wavelength")
-        size_angstrom = 10 * float(self.size)
         for phase in profile.phases:
             theta = np.radians(phase.bragg_two_theta / 2)
             phase.broaden(
@@ -200,7 +241,8 @@ class Microstructure(ProfileCorrection):
                 lorentzian=np.degrees(
                     self.scherrer_constant
                     * profile.wavelength
-                    / (size_angstrom * np.cos(theta))
+                    * self.inverse_size(phase)
+                    / np.cos(theta)
                 ),
             )
 
@@ -223,16 +265,8 @@ class PreferredOrientation(ProfileCorrection):
 
     def apply(self, profile: Profile) -> None:
         for phase in profile.phases:
-            matrix = phase.reciprocal_lattice_matrix
-            axis = np.asarray(self.axis, dtype=float) @ matrix
-            hkl = np.concatenate(phase.hkl)
-            q = hkl @ matrix
-            cos_alpha = np.abs(q @ axis) / (
-                np.linalg.norm(q, axis=1) * np.linalg.norm(axis)
-            )
-            counts = np.array([len(h) for h in phase.hkl])
-            starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
-            mean = np.add.reduceat(self.factor(np.minimum(cos_alpha, 1)), starts)
+            cos_alpha, starts, counts = cos_to_axis(phase, self.axis)
+            mean = np.add.reduceat(self.factor(cos_alpha), starts)
             phase.peak_intensities = phase.peak_intensities * mean / counts
 
 

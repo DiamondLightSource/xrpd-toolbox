@@ -14,7 +14,7 @@ from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.fit_engine.lattice import CubicLattice, LatticeParameter
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
-from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
+from xrpd_toolbox.fit_engine.phases import HklPhase, Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile_corrections import (
     Microstructure,
     SystematicShifts,
@@ -250,6 +250,91 @@ def test_microstructure_size_is_scherrer():
         np.degrees(0.9 * 0.8 / (1000 * np.cos(theta))),
     )
     np.testing.assert_allclose(phase.gaussian_broadening, 0)  # type: ignore[arg-type]
+
+
+def hexagonal(*corrections) -> PatternRefinement:
+    """A hexagonal phase (c the unique axis): peaks 00l, hk0 and between"""
+    x = np.linspace(10, 80, 3501)
+    data = ScatteringData(
+        title="test",
+        x=x,
+        y=100 + 0 * x,
+        wavelength=Parameter(0.8),
+        radiation_type="xray",
+    )
+    model = PatternRefinement(
+        data=data,
+        phases=Phases([HklPhase.from_cell("P6/mmm", 3.0, c=5.0, gamma=120)]),
+        irf=TCHZ(),
+        corrections=list(corrections),
+    )
+    model.calculate_profile()
+    return model
+
+
+def size(value: float) -> Parameter:
+    return Parameter(value, refine=False, bounds=[1, np.inf])
+
+
+def no_strain() -> Parameter:
+    return Parameter(0, refine=False, bounds=[0, 1])
+
+
+def test_a_uniaxial_size_is_scherrer_along_and_across_its_axis():
+    """00l see size_along_axis, hk0 size, the others between"""
+    model = hexagonal(
+        Microstructure(size=size(200), size_along_axis=size(20), strain=no_strain())
+    )
+    assert model.profile is not None
+    phase = model.profile.phases[0]
+    theta = np.radians(phase.bragg_two_theta / 2)
+    broadening = np.asarray(phase.lorentzian_broadening)
+    l_only = np.array([np.all(h[:, :2] == 0) for h in phase.hkl])
+    hk_only = np.array([np.all(h[:, 2] == 0) for h in phase.hkl])
+    assert l_only.any() and hk_only.any() and (~l_only & ~hk_only).any()
+
+    def scherrer(size_nm):
+        return np.degrees(0.9 * 0.8 / (10 * size_nm * np.cos(theta)))
+
+    np.testing.assert_allclose(broadening[l_only], scherrer(20)[l_only])
+    np.testing.assert_allclose(broadening[hk_only], scherrer(200)[hk_only])
+    between = ~l_only & ~hk_only
+    assert np.all(broadening[between] < scherrer(20)[between])
+    assert np.all(broadening[between] > scherrer(200)[between])
+
+
+def test_equal_uniaxial_sizes_are_the_isotropic_size():
+    uniaxial = hexagonal(
+        Microstructure(size=size(50), size_along_axis=size(50), strain=no_strain())
+    )
+    isotropic = hexagonal(Microstructure(size=size(50), strain=no_strain()))
+    assert uniaxial.profile is not None and isotropic.profile is not None
+    np.testing.assert_allclose(
+        np.asarray(uniaxial.profile.phases[0].lorentzian_broadening),
+        np.asarray(isotropic.profile.phases[0].lorentzian_broadening),
+    )
+
+
+def test_uniaxial_sizes_refine():
+    truth = hexagonal(
+        Microstructure(size=size(80), size_along_axis=size(30), strain=no_strain())
+    )
+    model = hexagonal(
+        Microstructure(size=size(100), size_along_axis=size(100), strain=no_strain())
+    )
+    model.data.y = truth.calculate_profile()
+    phase = model.phase_as(0, HklPhase)
+    truth_phase = truth.phase_as(0, HklPhase)
+    assert phase.intensities is not None and truth_phase.intensities is not None
+    phase.intensities.value[:] = truth_phase.intensities.value
+    correction = model.get_correction(Microstructure)
+    assert correction.size_along_axis is not None
+    model.refine_only(correction.size, correction.size_along_axis)
+
+    model.refine_model(verbose=False)
+
+    assert float(correction.size) == pytest.approx(80, rel=1e-4)
+    assert float(correction.size_along_axis) == pytest.approx(30, rel=1e-4)
 
 
 def peak_scale() -> float:

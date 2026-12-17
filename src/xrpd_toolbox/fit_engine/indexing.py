@@ -1169,7 +1169,10 @@ if __name__ == "__main__":
     from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
     from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
     from xrpd_toolbox.fit_engine.phases import HklPhase, Phases
-    from xrpd_toolbox.fit_engine.profile_corrections import SystematicShifts
+    from xrpd_toolbox.fit_engine.profile_corrections import (
+        Microstructure,
+        SystematicShifts,
+    )
     from xrpd_toolbox.fit_engine.radiation import K_ALPHA_WAVELENGTHS
 
     REPO = Path(__file__).resolve().parents[3]
@@ -1189,7 +1192,21 @@ if __name__ == "__main__":
     # zero offset and displacement start where indexing left them) shows how
     # well the cell and space group account for every peak
 
-    phase = HklPhase.from_cell(result.spacegroup, *result.cell)
+    # the peaks of this hexagonal cell are anisotropically broadened: hk0
+    # sharp, l != 0 broad (crystallites shorter along c than across it). One
+    # width against angle can't fit both, which shows most at low angle
+    # (where the peaks are hk0 and h0l), so the phase has a crystallite size
+    # along and across c
+    size_along_c = Parameter(value=100, bounds=[1, np.inf])
+    microstructure = Microstructure(
+        size=Parameter(value=100, bounds=[1, np.inf]),
+        size_along_axis=size_along_c,
+        axis=(0, 0, 1),
+        strain=Parameter(value=0, refine=False, bounds=[0, np.inf]),
+    )
+    phase = HklPhase.from_cell(
+        result.spacegroup, *result.cell, corrections=[microstructure]
+    )
 
     irf = TCHZ()
     shifts = SystematicShifts(sycos=Parameter(value=result.displacement))
@@ -1205,28 +1222,28 @@ if __name__ == "__main__":
     assert phase.intensities is not None  # indexed when the model was made
 
     # freeze at their last values
-    model.fix_parameters(phase.intensities)
+    # model.fix_parameters(phase.intensities)
 
     # extract (Le Bail) or refine (Pawley) again
-    model.refine_parameters(phase.intensities)
+    # model.refine_parameters(phase.intensities)
 
     # the displacement (sycos) stays where indexing put it: over a wide 2θ
     # range the zero offset, sycos and the cell move the peaks almost alike,
     # and refined together they wander off to large, opposite shifts
 
-    irf.u.bounds = [-100, 1000]
-    irf.v.bounds = [-100, 1000]
-    irf.w.bounds = [-100, 1000]
-
-    irf.x.bounds = [-100, 1000]
-    irf.y.bounds = [-100, 1000]
-
     for parameters in (
         (phase.intensities, model.background, irf.w),
         (phase.lattice, model.zero_offset),
         (irf.u, irf.x, irf.y),
+        (microstructure.size, size_along_c),
+        # then the low-angle asymmetry from axial divergence
+        (irf.p1, irf.p2),
     ):
         model.refine_parameters(*parameters)
         model.refine_model(verbose=False, plot=True)
     print(f"\nLe Bail Rwp: {model.rwp:.2f}%")
+    print(
+        f"crystallite size: {float(size_along_c):.0f} nm along c, "
+        f"{float(microstructure.size):.0f} nm across it"
+    )
     model.plot()
