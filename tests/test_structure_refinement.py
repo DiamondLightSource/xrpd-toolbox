@@ -337,6 +337,73 @@ def test_uniaxial_sizes_refine():
     assert float(correction.size_along_axis) == pytest.approx(30, rel=1e-4)
 
 
+def test_a_uniaxial_strain_is_along_and_across_its_axis():
+    """Gaussian 4 strain tan(theta): 00l see strain_along_axis, hk0 strain,
+    the others between"""
+    model = hexagonal(
+        Microstructure(
+            size=size(1e6),
+            strain=Parameter(1e-3, refine=False, bounds=[0, 1]),
+            strain_along_axis=Parameter(4e-3, refine=False, bounds=[0, 1]),
+        )
+    )
+    assert model.profile is not None
+    phase = model.profile.phases[0]
+    tan_theta = np.tan(np.radians(phase.bragg_two_theta / 2))
+    broadening = np.asarray(phase.gaussian_broadening)
+    l_only = np.array([np.all(h[:, :2] == 0) for h in phase.hkl])
+    hk_only = np.array([np.all(h[:, 2] == 0) for h in phase.hkl])
+    between = ~l_only & ~hk_only
+
+    def width(strain):
+        return np.degrees(4 * strain * tan_theta)
+
+    np.testing.assert_allclose(broadening[l_only], width(4e-3)[l_only])
+    np.testing.assert_allclose(broadening[hk_only], width(1e-3)[hk_only])
+    assert np.all(broadening[between] < width(4e-3)[between])
+    assert np.all(broadening[between] > width(1e-3)[between])
+
+
+def test_equal_uniaxial_strains_are_the_isotropic_strain():
+    strain = Parameter(2e-3, refine=False, bounds=[0, 1])
+    uniaxial = hexagonal(
+        Microstructure(size=size(50), strain=strain, strain_along_axis=strain)
+    )
+    isotropic = hexagonal(Microstructure(size=size(50), strain=strain))
+    assert uniaxial.profile is not None and isotropic.profile is not None
+    np.testing.assert_allclose(
+        np.asarray(uniaxial.profile.phases[0].gaussian_broadening),
+        np.asarray(isotropic.profile.phases[0].gaussian_broadening),
+    )
+
+
+def test_uniaxial_strains_refine():
+    def model_with(strain: float, along: float) -> PatternRefinement:
+        return hexagonal(
+            Microstructure(
+                size=size(1e6),
+                strain=Parameter(strain, bounds=[0, 1]),
+                strain_along_axis=Parameter(along, bounds=[0, 1]),
+            )
+        )
+
+    truth = model_with(1e-3, 3e-3)
+    model = model_with(2e-3, 2e-3)
+    model.data.y = truth.calculate_profile()
+    phase = model.phase_as(0, HklPhase)
+    truth_phase = truth.phase_as(0, HklPhase)
+    assert phase.intensities is not None and truth_phase.intensities is not None
+    phase.intensities.value[:] = truth_phase.intensities.value
+    correction = model.get_correction(Microstructure)
+    assert correction.strain_along_axis is not None
+    model.refine_only(correction.strain, correction.strain_along_axis)
+
+    model.refine_model(verbose=False)
+
+    assert float(correction.strain) == pytest.approx(1e-3, rel=1e-4)
+    assert float(correction.strain_along_axis) == pytest.approx(3e-3, rel=1e-4)
+
+
 def peak_scale() -> float:
     """a phase scale giving peaks ~1000 over the background of 100"""
     plain = rietveld()

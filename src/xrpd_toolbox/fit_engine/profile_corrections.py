@@ -198,16 +198,20 @@ class Microstructure(ProfileCorrection):
 
     size is the crystallite size in nm, strain the (dimensionless) microstrain.
 
-    The size is isotropic unless size_along_axis is given: then the
-    crystallites are ellipsoids of revolution (needles or plates), of size
-    size_along_axis along the normal to the planes axis and size across it
-    (uniaxial, as in GSAS-II). A reflection at angle phi to the axis sees
+    Each is isotropic unless its along-axis value is given, size_along_axis
+    or strain_along_axis: then it is uniaxial, that value along the normal to
+    the planes axis and size or strain across it. A reflection at angle phi
+    to the axis sees
 
         1 / size(phi)^2 = cos^2(phi) / size_along_axis^2 + sin^2(phi) / size^2
+        strain(phi)^2 = cos^2(phi) strain_along_axis^2 + sin^2(phi) strain^2
 
-    averaged over each peak's reflections. The axis should be a symmetry axis
-    of the phase (eg. c of a hexagonal or tetragonal cell): give the
-    correction to that phase's corrections.
+    each averaged over a peak's reflections. The size is that of an
+    ellipsoid of revolution (needles or plates); the strain's is a special
+    case of Stephens' model for a uniaxial cell (Stephens, J. Appl. Cryst. 32,
+    281 (1999)). The axis should be a symmetry axis of the phase (eg. c of a
+    hexagonal or tetragonal cell): give the correction to that phase's
+    corrections.
 
     Needs an IRF with Thompson-Cox-Hastings widths (eg. TCHZ, FCJ), whose x and
     y (and u) are then the instrument's alone: fix them, eg. from a standard."""
@@ -218,30 +222,44 @@ class Microstructure(ProfileCorrection):
     # not 0, where the Gaussian width doesn't change with it
     strain: Parameter = Parameter(value=1e-4, bounds=[0, np.inf])
     size_along_axis: Parameter | None = None
+    strain_along_axis: Parameter | None = None
     axis: tuple[int, int, int] = (0, 0, 1)
     scherrer_constant: float = 0.9
 
-    def inverse_size(self, phase: PhaseProfile) -> np.ndarray | float:
-        """1 / the size (Angstrom) each peak sees"""
-        across = 10 * float(self.size)
-        if self.size_along_axis is None:
-            return 1 / across
-        along = 10 * float(self.size_along_axis)
+    def _uniaxial(
+        self, phase: PhaseProfile, across: float, along: float | None
+    ) -> np.ndarray | float:
+        """Each peak's mean of value(phi), with value(phi)^2 = cos^2(phi)
+        along^2 + sin^2(phi) across^2 for phi the angle to the axis; across
+        for every peak if along is None"""
+        if along is None:
+            return across
         cos_phi, starts, counts = cos_to_axis(phase, self.axis)
-        inverse = np.sqrt((cos_phi / along) ** 2 + (1 - cos_phi**2) / across**2)
-        return np.add.reduceat(inverse, starts) / counts
+        value = np.sqrt(cos_phi**2 * along**2 + (1 - cos_phi**2) * across**2)
+        return np.add.reduceat(value, starts) / counts
 
     def apply(self, profile: Profile) -> None:
         if profile.wavelength is None:
             raise ValueError("Microstructure needs the profile's wavelength")
+        # 1 / size (per Angstrom) and strain follow the same uniaxial law;
+        # the widths are proportional to them, so they are what's averaged
+        along = self.size_along_axis
+        inverse_size_along = None if along is None else 1 / (10 * float(along))
+        strain_along = (
+            None if self.strain_along_axis is None else float(self.strain_along_axis)
+        )
         for phase in profile.phases:
             theta = np.radians(phase.bragg_two_theta / 2)
+            inverse_size = self._uniaxial(
+                phase, 1 / (10 * float(self.size)), inverse_size_along
+            )
+            strain = self._uniaxial(phase, float(self.strain), strain_along)
             phase.broaden(
-                gaussian=np.degrees(4 * float(self.strain) * np.tan(theta)),
+                gaussian=np.degrees(4 * strain * np.tan(theta)),
                 lorentzian=np.degrees(
                     self.scherrer_constant
                     * profile.wavelength
-                    * self.inverse_size(phase)
+                    * inverse_size
                     / np.cos(theta)
                 ),
             )

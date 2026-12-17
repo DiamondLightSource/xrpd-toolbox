@@ -1241,9 +1241,9 @@ if __name__ == "__main__":
     ):
         model.refine_parameters(*parameters)
         model.refine_model(verbose=False, plot=True)
-    print(f"\nLe Bail Rwp: {model.rwp:.2f}%")
-    print(
-        f"crystallite size: {float(size_along_c):.0f} nm along c, "
-        f"{float(microstructure.size):.0f} nm across it"
-    )
+        print(f"\nLe Bail Rwp: {model.rwp:.2f}%")
+        print(
+            f"crystallite size: {float(size_along_c):.0f} nm along c, "
+            f"{float(microstructure.size):.0f} nm across it"
+        )
     model.plot()
