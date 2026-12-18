@@ -1237,18 +1237,31 @@ if __name__ == "__main__":
         Microstructure,
         SystematicShifts,
     )
-    from xrpd_toolbox.fit_engine.radiation import K_ALPHA_WAVELENGTHS
+    from xrpd_toolbox.opxrd import OpxrdPattern
 
     REPO = Path(__file__).resolve().parents[3]
 
-    # a laboratory Cu Kα pattern of gadolinium formate, of unknown cell
-    data = ScatteringData.from_xye(
-        REPO / "tests" / "data" / "cw_xrd" / "GdFm.xy",
-        x_unit="tth",
-        radiation_type="lab-xray",
-        wavelength=K_ALPHA_WAVELENGTHS["Cu"][0],
-    )
+    # # a laboratory Cu Kα pattern of gadolinium formate, of unknown cell
+    # data = ScatteringData.from_xye(
+    #     REPO / "tests" / "data" / "cw_xrd" / "GdFm.xy",
+    #     x_unit="tth",
+    #     radiation_type="lab-xray",
+    #     wavelength=K_ALPHA_WAVELENGTHS["Cu"][0],
+    # )
 
-    model = index_and_refine(data=data)
+    OPXRD = REPO.parent / "outputs" / "opxrd"
+
+    for file in OPXRD.rglob("*.json"):
+        print(file)
+        if "EMPA" in str(file):
+            continue
+
+        file.resolve()
+        opxrd_pattern = OpxrdPattern.load(file)
+        data = opxrd_pattern.to_scattering_data(title=str(file))
+        try:
+            model = index_and_refine(data=data)
+        except Exception:
+            pass
 
     # print(model.phases[0].lattice)
