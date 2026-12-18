@@ -157,6 +157,9 @@ class PatternRefinement(Model[ScatteringData]):
         )
 
         y_minus_background = self.data.y - profile.background
+        # differences at rounding level are nothing above the background
+        rounding = 1e-9 * float(np.max(np.abs(self.data.y), initial=0.0))
+        y_minus_background[np.abs(y_minus_background) <= rounding] = 0.0
         denominator = float(np.dot(peaks, peaks))
         scale = (
             float(np.dot(peaks, y_minus_background)) / denominator if denominator else 0

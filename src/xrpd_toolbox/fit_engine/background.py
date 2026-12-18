@@ -13,6 +13,42 @@ from xrpd_toolbox.core import (
 from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
 
 
+def point_to_point_noise(y: np.ndarray) -> float:
+    """The noise (standard deviation) of y, robust to peaks: from the median
+    difference between neighbouring points, most of which differ only by
+    noise"""
+    differences = np.abs(np.diff(np.asarray(y, dtype=float)))
+    return float(1.4826 * np.median(differences) / np.sqrt(2))
+
+
+def fit_under_peaks(
+    basis: np.ndarray, y: np.ndarray, max_iterations: int = 200
+) -> np.ndarray:
+    """The coefficients c of the curve basis @ c under the peaks of y, by
+    iterative clipping: fit by least squares, cap every point at the curve
+    plus the noise (see point_to_point_noise), fit again, and repeat until
+    the caps stop changing. Peaks then pull the curve up by about the noise,
+    not their height; the baseline's noise, mostly under the cap, keeps it at
+    the baseline's mean. (The modified polynomial fit: Lieber &
+    Mahadevan-Jansen, Appl. Spectrosc. 57, 1363 (2003), with the noise
+    margin of Zhao et al., Appl. Spectrosc. 61, 1225 (2007).)
+
+    basis: shape (points, terms), each column a term of the curve at every
+    point of y, eg. np.polynomial.chebyshev.chebvander(x, degree)"""
+    y = np.asarray(y, dtype=float)
+    noise = point_to_point_noise(y)
+    tolerance = 1e-3 * noise + 1e-12 * float(np.max(np.abs(y), initial=0.0))
+    target = y
+    coefficients = np.linalg.lstsq(basis, target, rcond=None)[0]
+    for _ in range(max_iterations):
+        capped = np.minimum(y, basis @ coefficients + noise)
+        if np.max(np.abs(capped - target), initial=0.0) <= tolerance:
+            break
+        target = capped
+        coefficients = np.linalg.lstsq(basis, target, rcond=None)[0]
+    return coefficients
+
+
 # TODO: Should we store x here too?; If so store it as private
 class Background(Component):
     """This describes the background of a profile. Subclass it for your own
@@ -135,11 +171,35 @@ class ChebyshevBackground(Background):
         x: np.ndarray,
         y: np.ndarray,
         degree: int = 8,
+        refine: bool = True,
+        **kwargs,
+    ) -> ChebyshevBackground:
+        """The polynomial of degree under the peaks (see fit_under_peaks)"""
+        x = np.asarray(x, dtype=float)
+        background = cls(
+            coefficients=ParameterArray.from_array(np.zeros(degree + 1)),
+            x_min=float(np.min(x)),
+            x_max=float(np.max(x)),
+        )
+        basis = np.polynomial.chebyshev.chebvander(background._scale_x(x), degree)
+        coefficients = fit_under_peaks(basis, y)
+        background.coefficients = ParameterArray.from_array(coefficients, refine=refine)
+        return background
+
+    @classmethod
+    def simple_estimate(
+        cls,
+        x: np.ndarray,
+        y: np.ndarray,
+        degree: int = 8,
         mask: bool = True,
         mask_step: int = 50,
         refine: bool = True,
         **kwargs,
     ) -> ChebyshevBackground:
+        """The polynomial fitted through mask_step points evenly across the
+        data, peaks and all: above the baseline where the peaks are dense
+        (see estimate)"""
         # this is a very simple estimation method that fits
         # a Chebyshev polynomial to the data
 
@@ -199,8 +259,32 @@ class LinearInterpolationBackground(Background):
         points: int = 20,
         **kwargs,
     ) -> LinearInterpolationBackground:
+        """The interpolation under the peaks (see fit_under_peaks), between
+        points evenly across x (sorted). kwargs: for the y_sample
+        ParameterArray, eg. refine"""
+        x = np.asarray(x, dtype=float)
+        x_sample = x[np.arange(0, len(x), max(len(x) // points, 1))]
+        # each sample point's interpolation weight at every x: the fitted
+        # coefficients are the samples' y
+        basis = np.column_stack(
+            [np.interp(x, x_sample, unit) for unit in np.eye(len(x_sample))]
+        )
+        y_sample = fit_under_peaks(basis, y)
+        return cls(
+            x_sample=x_sample, y_sample=ParameterArray.from_array(y_sample, **kwargs)
+        )
+
+    @classmethod
+    def simple_estimate(
+        cls,
+        x: np.ndarray,
+        y: np.ndarray,
+        points: int = 20,
+        **kwargs,
+    ) -> LinearInterpolationBackground:
         """simple estimate that takes a number of points equal to points,
-        spaced evenly across x"""
+        spaced evenly across x: above the baseline where they fall on peaks
+        (see estimate)"""
 
         # gradient = np.gradient(y, x)
         # plt.plot(x, gradient)

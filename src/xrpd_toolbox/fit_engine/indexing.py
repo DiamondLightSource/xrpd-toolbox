@@ -64,7 +64,10 @@ from xrpd_toolbox.core import (
     SerialisableNDArray,
     XRPDBaseModel,
 )
-from xrpd_toolbox.fit_engine.background import ChebyshevBackground
+from xrpd_toolbox.fit_engine.background import (
+    ChebyshevBackground,
+    point_to_point_noise,
+)
 from xrpd_toolbox.fit_engine.cell_geometry import lattice_to_metric
 from xrpd_toolbox.fit_engine.crystal_structure import ITC_TABLES
 from xrpd_toolbox.fit_engine.lattice import (
@@ -201,12 +204,6 @@ def _background(y: np.ndarray, window: int) -> np.ndarray:
     return ndimage.uniform_filter1d(lowest, window, mode="nearest")
 
 
-def _noise(y: np.ndarray) -> float:
-    """The point to point noise (standard deviation) of y, robust to peaks"""
-    diffs = np.abs(np.diff(y))
-    return float(1.4826 * np.median(diffs) / np.sqrt(2))
-
-
 def _fit_position(
     x: np.ndarray, y: np.ndarray, index: int, half_width: int
 ) -> tuple[float, float]:
@@ -301,7 +298,7 @@ def find_peaks(
     width = _typical_width(y)
     smoothing = width / 4
     smoothed = ndimage.gaussian_filter1d(y, smoothing) if smoothing >= 0.5 else y
-    noise = _noise(y)
+    noise = point_to_point_noise(y)
     if smoothing >= 0.5:
         noise /= np.sqrt(2 * np.sqrt(np.pi) * smoothing)
 

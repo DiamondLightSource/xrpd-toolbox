@@ -255,8 +255,8 @@ def le_bail_ka_doublet() -> PatternRefinement:
     """A laboratory Cu pattern (opXRD HKUST/HKUST-B/pattern_460) indexed and
     Le Bail fitted at both Ka1 and Ka2 (see LabXray): every reflection gives
     a peak at each, Ka2 at half Ka1's intensity, and then that intensity is
-    refined too. When written: Rwp 12.2% (12.1% with
-    Ka2's intensity refined, to 0.505), against 47.5% with Ka1 alone"""
+    refined too. When written: Rwp 7.70% (7.71% with
+    Ka2's intensity refined, to 0.499), against 47.2% with Ka1 alone"""
     pattern = OpxrdPattern.load(
         REPO / "tests" / "data" / "opxrd" / "HKUST-B" / "pattern_460.json"
     )
