@@ -1264,9 +1264,10 @@ if __name__ == "__main__":
 
         file.resolve()
         opxrd_pattern = OpxrdPattern.load(file)
+        radiation = opxrd_pattern.radiation()
         data = opxrd_pattern.to_scattering_data(title=str(file))
         try:
-            model = index_and_refine(data=data)
+            model = index_and_refine(data=data, radiation=radiation)
         except Exception:
             pass
 
