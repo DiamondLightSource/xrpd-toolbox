@@ -1253,7 +1253,7 @@ if __name__ == "__main__":
     OPXRD = REPO.parent / "outputs" / "opxrd"
 
     for file in OPXRD.rglob("*.json"):
-        print(file)
+        print(str(file))
         if "EMPA" in str(file):
             continue
 
