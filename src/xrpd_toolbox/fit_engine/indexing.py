@@ -158,6 +158,10 @@ class ObservedPeaks(NamedTuple):
     intensity: np.ndarray
     fwhm: np.ndarray
 
+    def subset(self, mask: np.ndarray) -> "ObservedPeaks":
+        """The peaks where mask (a boolean array, or indices)"""
+        return ObservedPeaks(*(field[mask] for field in self))
+
 
 def x_to_d(x: np.ndarray, data: ScatteringData) -> np.ndarray:
     """The d-spacing (Angstrom) of x in the data's unit"""
@@ -585,9 +589,10 @@ def _trial_params(
     max_cell_edge: float,
     max_missed: int = 1,
 ) -> np.ndarray:
-    """The distinct cells that put n of the lowest angle lines at n distinct
-    basis hkl (n = the number of params), and index all but max_missed of
-    the others of those lines, shape (trials, n)"""
+    """The distinct cells that put n of the lines q2 (the first
+    system.trial_lines of them) at n distinct basis hkl (n = the number of
+    params), and index all but max_missed of the others of those lines,
+    shape (trials, n)"""
     n = system.n_params
     basis = _basis(system)
     lines = q2[: system.trial_lines]
@@ -846,18 +851,29 @@ def index_peaks(
     n_lines: int = 20,
     max_cell_edge: float = 25.0,
     n_refined: int = 100,
+    min_trial_intensity: float = 0.25,
 ) -> list[CellSolution]:
     """The best cell of each crystal system (highest symmetry first) that
     indexes the peaks, judged on their n_lines lowest angle ones and refined
     against all of them. Monoclinic is only searched if no other system
     finds a good cell (GOOD_FIGURE_OF_MERIT, with at most a tenth of the
-    lines unindexed)."""
+    lines unindexed). Peaks with a d-spacing over max_cell_edge (eg. the
+    direct beam) can't be indexed by those cells, and are left out.
+
+    The trial cells are made from the lowest angle peaks at least
+    min_trial_intensity of the median of the n_lines peaks: a weak peak at
+    low angle may be another phase's, or not a peak at all, and spoil the
+    trials. (The median, not the strongest: that may be another phase's,
+    eg. the sample holder's.)"""
+    peaks = peaks.subset(peaks.d <= max_cell_edge)
     n_lines = min(n_lines, len(peaks.q2))
     if n_lines < 3:
         raise ValueError(f"Too few peaks to index: {len(peaks.q2)}")
     q2 = peaks.q2[:n_lines]
     # the trial cells are judged without the peaks' shifts: a looser tolerance
     loose = 2 * peaks.q2_tolerance[:n_lines]
+    intensity = peaks.intensity[:n_lines]
+    strong = intensity >= min_trial_intensity * np.median(intensity)
 
     solutions: list[CellSolution] = []
     for name in crystal_systems:
@@ -868,7 +884,7 @@ def index_peaks(
         ):
             continue
         system = _SYSTEMS[name]
-        trials = _trial_params(system, q2, loose, max_cell_edge)
+        trials = _trial_params(system, q2[strong], loose[strong], max_cell_edge)
         if len(trials) == 0:
             continue
         n_judged = min(n_lines, 12)
@@ -1240,7 +1256,7 @@ if __name__ == "__main__":
         (irf.p1, irf.p2),
     ):
         model.refine_parameters(*parameters)
-        model.refine_model(verbose=False, plot=True)
+        model.refine_model(verbose=False, plot=False, max_nfev=20)
         print(f"\nLe Bail Rwp: {model.rwp:.2f}%")
         print(
             f"crystallite size: {float(size_along_c):.0f} nm along c, "
