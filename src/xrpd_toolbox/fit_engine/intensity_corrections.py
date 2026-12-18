@@ -59,3 +59,15 @@ def surface_roughness(theta: np.ndarray, p: float, q: float) -> np.ndarray:
     q = 0 (or p = 1) is a smooth surface.
     """
     return (p + (1 - p) * np.exp(-q / np.sin(theta))) / (p + (1 - p) * np.exp(-q))
+
+
+def monochromator_polarisation(monochromator_two_theta: float) -> float:
+    """The polarisation fraction of an unpolarised beam after a crystal
+    monochromator at monochromator_two_theta (degrees), scattering in the
+    same plane as the sample:
+
+        K = 1 / (1 + cos^2(2theta_m))
+
+    eg. graphite (002) with Cu: 26.6 -> 0.556; Ge (111) with Cu: 27.3."""
+    cos2 = np.cos(np.radians(monochromator_two_theta)) ** 2
+    return float(1 / (1 + cos2))
