@@ -227,7 +227,7 @@ def test_indexes_gdohco3():
 
 
 @pytest.mark.parametrize(
-    "make, system, lattice_type",
+    "make, system, lattice_class",
     [
         (rutile, "tetragonal", TetragonalLattice),
         (magnesium, "hexagonal", HexagonalLattice),
@@ -235,13 +235,13 @@ def test_indexes_gdohco3():
         (monoclinic, "monoclinic", MonoclinicLattice),
     ],
 )
-def test_indexes_each_crystal_system(make, system, lattice_type):
+def test_indexes_each_crystal_system(make, system, lattice_class):
     truth = make()
     data, _ = simulate(truth)
 
     result = index_pattern(data)
     assert result.crystal_system == system
-    assert isinstance(result.lattice, lattice_type)
+    assert isinstance(result.lattice, lattice_class)
     assert result.spacegroup == truth.spacegroup
     assert result.cell == pytest.approx(truth.lattice.cell(), rel=2e-4)
     assert result.figure_of_merit > 100

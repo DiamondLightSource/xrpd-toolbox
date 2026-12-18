@@ -106,7 +106,7 @@ def test_only_free_parameters_are_stored():
     """Tied and fixed cell parameters are not fields, so they can never be
     refined independently or drift out of sync."""
     cubic = CubicLattice(a=LatticeParameter(5.43))
-    assert set(cubic.model_dump()) == {"lattice_type", "a"}
+    assert set(cubic.model_dump()) == {"crystal_system", "a"}
     assert not hasattr(cubic, "b")
 
 
