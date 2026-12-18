@@ -11,12 +11,15 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import find_peaks
 
-from xrpd_toolbox.core import Parameter, XYEData
+from xrpd_toolbox.core import VALUES_ONLY, Parameter, XYEData
 from xrpd_toolbox.fit_engine.background import (
     BackgroundType,
     ConstantBackground,
 )
-from xrpd_toolbox.fit_engine.fitting_core import Model, RefinementBaseModel
+from xrpd_toolbox.fit_engine.fitting_core import (
+    Model,
+    RefinementBaseModel,
+)
 from xrpd_toolbox.fit_engine.peaks import (
     GaussianPeak,
     Peak,
@@ -162,14 +165,15 @@ class SampleAligner(Model[XYEData]):
             else:
                 peak_cls = peak_factory(peak_type)
 
-                sample_peak = peak_cls.model_validate(peak)
-                sample_peak.parameterise_all(refine=True)
+                sample_peak = peak_cls(
+                    amplitude=Parameter(peak["amplitude"], bounds=[0, np.inf]),
+                    centre=Parameter(
+                        peak["centre"], bounds=[self.data.x.min(), self.data.x.max()]
+                    ),
+                    fwhm=Parameter(peak["fwhm"], bounds=[0, np.inf]),
+                )
+                sample_peak.refine_all()
                 sample_peak.normalised = False
-                assert isinstance(sample_peak.centre, Parameter)
-                sample_peak.centre.bounds = [
-                    self.data.x.min(),
-                    self.data.x.max(),
-                ]
                 # assert isinstance(sample_peak.fwhm, Parameter)
                 # sample_peak.fwhm.bounds = [
                 #     0,
@@ -210,6 +214,7 @@ class SampleAligner(Model[XYEData]):
             background=self.background.calculate(self.data.x),
             data_type="Sample_Alignment",
             markers=np.array([self.centre]),
+            filepath=self.data.filepath,
         )
 
         return plot_data
@@ -329,10 +334,10 @@ def sample_alignment_model_builder(
 
 def run_sample_alignment(data: XYEData | str) -> SampleAligner:
     gauss_model = sample_alignment_model_builder(data, "gaussian")
-    _, gauss_model, gauss_result = gauss_model.refine()
+    _, gauss_model, gauss_result = gauss_model.refine_model()
 
     tophat_model = sample_alignment_model_builder(data, "tophat")
-    _, tophat_model, tophat_result = tophat_model.refine()
+    _, tophat_model, tophat_result = tophat_model.refine_model()
 
     if gauss_result.cost < tophat_result.cost:
         print("gaussian wins")
@@ -392,9 +397,9 @@ def sample_alignement(
     best_model = run_sample_alignment(data=xyedata)
 
     sample_centre_result = best_model.get_sample_centre()
-    sample_centre_result.deparameterise_all()
 
     plot_data = best_model.get_plot_data()
+    # plot_data.plot()
 
     if beamline is not None:
         plot_data.publish(beamline=beamline)
@@ -402,7 +407,8 @@ def sample_alignement(
     if save_file is not None:
         plot_data.plot(save_to=str(save_file))
 
-    return sample_centre_result.model_dump_json()
+    # plain numbers, not Parameters, for the bluesky plan
+    return sample_centre_result.model_dump_json(context=VALUES_ONLY)
 
 
 def sample_alignment_i15_1(
@@ -457,7 +463,11 @@ def fake_sample_alignment_i15_1(
     fake_centre = sample_positions[int(len(sample_positions) / 2)]
     fake_centre = float(fake_centre)
 
-    fake_peak = GaussianPeak(amplitude=1, centre=fake_centre, fwhm=0.5)
+    fake_peak = GaussianPeak(
+        amplitude=Parameter(1, refine=False, bounds=[0, np.inf]),
+        centre=Parameter(fake_centre, refine=False),
+        fwhm=Parameter(0.5, refine=False, bounds=[0, np.inf]),
+    )
 
     fake_sample_centre_result = SampleCenteringResult(
         centre=fake_centre, peaks=[fake_peak], scores=[1.0]
@@ -486,22 +496,22 @@ if __name__ == "__main__":
 
     nexus_filepath = "/workspaces/outputs/i15-1/i15-1-98791.nxs"
 
-    sample_alignment_i15_1(nexus_filepath, beamline=None)
+    # sample_alignment_i15_1(nexus_filepath, beamline=None)
 
-#     fake_sample_alignment_i15_1(
-#         nexus_filepath, position_path="/entry/instrument/tth/data", beamline=BEAMLINE
-#     )
+    # fake_sample_alignment_i15_1(
+    #     nexus_filepath, position_path="/entry/instrument/tth/data", beamline=BEAMLINE
+    # )
 
-#     folder = "/workspaces/xrpd-toolbox/src/xrpd_toolbox/i15_1/sample_alignment_data"
+    folder = "/workspaces/xrpd-toolbox/src/xrpd_toolbox/i15_1/sample_alignment_data"
 
-#     sample_alignment_files = [os.path.join(folder, f) for f in os.listdir(folder)]
+    sample_alignment_files = [os.path.join(folder, f) for f in os.listdir(folder)]
 
-#     print(sample_alignment_files)
+    print(sample_alignment_files)
 
-#     for filepath in sample_alignment_files:
-#         if ".csv" not in filepath:
-#             continue
+    for filepath in sample_alignment_files:
+        if ".csv" not in filepath:
+            continue
 
-#         sample_centre_result = sample_alignment(filepath, beamline=BEAMLINE)
+        sample_centre_result = sample_alignment_i15_1(filepath, beamline=None)
 
-#         # print(sample_centre_result)
+        # print(sample_centre_result)
