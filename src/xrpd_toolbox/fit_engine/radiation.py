@@ -182,7 +182,7 @@ class LabXray(Radiation):
                     name=f"{anode} Ka2",
                     wavelength=to_parameter(ka2_wavelength, refine=False),
                     relative_intensity=Parameter(
-                        value=KA2_KA1_RATIO, refine=False, bounds=[0, 1]
+                        value=ka2_ratio, refine=False, bounds=[0, 1]
                     ),
                 )
             )
