@@ -13,7 +13,7 @@ kind = "neutron" and polarisation_fraction = 1; time-of-flight needs its own
 d <-> x conversion (see unit_conversion.d_to_tof).
 """
 
-from typing import Any, ClassVar, Literal, TypeAlias
+from typing import Annotated, Any, ClassVar, Literal, TypeAlias
 
 import numpy as np
 from pydantic import Field
@@ -21,6 +21,7 @@ from pydantic import Field
 from xrpd_toolbox.core import Parameter, to_parameter
 from xrpd_toolbox.fit_engine.fitting_core import (
     Component,
+    ComponentOf,
     RefinementBaseModel,
 )
 from xrpd_toolbox.fit_engine.profile_corrections import (
@@ -35,7 +36,7 @@ from xrpd_toolbox.utils.unit_conversion import (
     wavelength_to_beam_energy,
 )
 
-RadiationType: TypeAlias = Literal["xray", "neutron"]
+RadiationKind: TypeAlias = Literal["xray", "neutron"]
 Anode: TypeAlias = Literal["Cr", "Fe", "Co", "Ni", "Cu", "Mo", "Ag"]
 
 # Ka1, Ka2 wavelengths (Angstrom). Cr - Cu: Hoelzer et al., Phys. Rev. A 56,
@@ -65,7 +66,7 @@ class Radiation(Component):
     correction (see there). 1 means no correction (eg. neutrons)."""
 
     type_field: ClassVar[str] = "radiation_type"
-    kind: ClassVar[RadiationType]
+    kind: ClassVar[RadiationKind]
 
     polarisation_fraction: float = Field(default=0.5, ge=0, le=1)
 
@@ -88,6 +89,17 @@ class Radiation(Component):
         d = np.atleast_1d(np.asarray(d, dtype=float))
         with np.errstate(invalid="ignore"):
             return np.stack([d_to_two_theta(d, w) for w in self.wavelengths()])
+
+    def emission_lines(self, two_theta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """For peaks at Bragg angles two_theta (degrees) at the main
+        wavelength: how far (degrees) each wavelength puts them from there,
+        and its intensity (see intensities), each shape (wavelengths, peaks).
+        A wavelength that cannot reach a peak (lambda / 2d > 1) adds nothing"""
+        two_theta = np.atleast_1d(np.asarray(two_theta, dtype=float))
+        offsets = self.bragg_two_theta(self.d_spacing(two_theta)) - two_theta
+        reached = np.isfinite(offsets)
+        intensities = np.where(reached, self.intensities()[:, None], 0.0)
+        return np.where(reached, offsets, 0.0), intensities
 
     def d_spacing(self, two_theta: np.ndarray) -> np.ndarray:
         """d (Angstrom) of 2theta (degrees) at the main wavelength"""
@@ -118,7 +130,7 @@ class SynchrotronXray(Radiation):
     polarisation_fraction: ~0.95 - 1 for a vertical scattering plane (eg. I11)."""
 
     radiation_type: Literal["synchrotron_xray"] = "synchrotron_xray"
-    kind: ClassVar[RadiationType] = "xray"
+    kind: ClassVar[RadiationKind] = "xray"
 
     wavelength: Parameter = Parameter(value=1.0, refine=False, bounds=[0, np.inf])
     polarisation_fraction: float = Field(default=0.95, ge=0, le=1)
@@ -153,7 +165,7 @@ class LabXray(Radiation):
         monochromator_polarisation(its 2theta)."""
 
     radiation_type: Literal["lab_xray"] = "lab_xray"
-    kind: ClassVar[RadiationType] = "xray"
+    kind: ClassVar[RadiationKind] = "xray"
 
     lines: list[EmissionLine] = Field(min_length=1)
 
@@ -198,3 +210,6 @@ class LabXray(Radiation):
 
     def intensities(self) -> np.ndarray:
         return np.array([float(line.relative_intensity) for line in self.lines])
+
+
+RadiationType = Annotated[Radiation, ComponentOf(Radiation)]

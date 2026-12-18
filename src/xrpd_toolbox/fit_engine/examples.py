@@ -8,6 +8,7 @@ import numpy as np
 
 from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
+from xrpd_toolbox.fit_engine.indexing import index_and_refine
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ, FCJPseudoVoigt
 from xrpd_toolbox.fit_engine.phases import HklPhase, Phases, RietveldPhase
@@ -20,6 +21,7 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     SystematicShifts,
     UnpolarisedXrays,
 )
+from xrpd_toolbox.opxrd import OpxrdPattern
 from xrpd_toolbox.utils.unit_conversion import beam_energy_to_wavelength
 
 REPO = Path(__file__).resolve().parents[3]
@@ -250,8 +252,31 @@ def le_bail_gdohco3() -> PatternRefinement:
     return model
 
 
+def le_bail_ka_doublet() -> PatternRefinement:
+    """A laboratory Cu pattern (opXRD HKUST/HKUST-B/pattern_460, outside the
+    repository) indexed and Le Bail fitted at both Ka1 and Ka2 (see LabXray):
+    every reflection gives a peak at each, Ka2 at half Ka1's intensity, and
+    then that intensity is refined too. When written: Rwp 12.2% (11.9% with
+    Ka2's intensity refined, to 0.504), against 47.5% with Ka1 alone"""
+    pattern = OpxrdPattern.load(
+        REPO.parent / "outputs" / "opxrd" / "HKUST" / "HKUST-B" / "pattern_460.json"
+    )
+    radiation = pattern.radiation()
+    assert radiation is not None  # its label gives Cu Ka1 and Ka2
+    data = pattern.to_scattering_data(title="HKUST-B pattern_460")
+    model = index_and_refine(data, radiation=radiation)
+
+    ka2 = radiation.lines[1].relative_intensity
+    model.refine_parameters(ka2)
+    model.refine_model(verbose=False, plot=False, max_nfev=20)
+    print(f"Ka2 / Ka1 = {float(ka2):.3f}, Rwp {model.rwp:.2f}%")
+    return model
+
+
 if __name__ == "__main__":
     OUTPUTS = REPO.parent / "outputs"
+
+    le_bail_ka_doublet()
 
     # model = refine_silicon()
     # OUTPUTS.mkdir(exist_ok=True)
@@ -265,5 +290,8 @@ if __name__ == "__main__":
     # model = le_bail_gdohco3()
     # model.save(OUTPUTS / "GDOHCO3_lebail.toml")
     # model.plot()
+
+    # model = le_bail_ka_doublet()  # Cu Ka1 + Ka2
+    # model.save(OUTPUTS / "pattern_460_ka_doublet.toml")
 
     model.phases[0].to_cif(OUTPUTS / "gdohco3.cif")

@@ -58,9 +58,11 @@ class Phase(Component):
     name: str | None = None
     corrections: list[ProfileCorrectionType] = Field(default_factory=list)
 
-    def phase_profile(self, data: ScatteringData, zero_offset: float) -> PhaseProfile:
-        """The reflections at their Bragg angles plus zero_offset, with their
-        intensities before any corrections"""
+    def phase_profile(
+        self, data: ScatteringData, zero_offset: float, wavelength: float
+    ) -> PhaseProfile:
+        """The reflections at their Bragg angles (at wavelength, Angstrom)
+        plus zero_offset, with their intensities before any corrections"""
         raise NotImplementedError
 
     def to_cif(self, cif_filepath: str | Path | None = None) -> str:
@@ -103,9 +105,11 @@ class RietveldPhase(Phase):
         A phase's weight is proportional to scale * zmv."""
         return self.structure.cell_mass * self.structure.volume
 
-    def phase_profile(self, data: ScatteringData, zero_offset: float) -> PhaseProfile:
+    def phase_profile(
+        self, data: ScatteringData, zero_offset: float, wavelength: float
+    ) -> PhaseProfile:
         reflections = self.structure.calculate_reflections(
-            float(data.wavelength), radiation=data.radiation_type
+            wavelength, radiation=data.radiation_type
         )
         return PhaseProfile(
             name=self.name,
@@ -292,10 +296,10 @@ class HklPhase(Phase):
         inputs = (self.lattice.cell(), rotations, translations, float(wavelength))
         return reuse_if_unchanged(self._peak_cache, inputs, lambda: hkl_peaks(*inputs))
 
-    def index(self, data: ScatteringData) -> None:
-        """Fix the peaks: those within INDEX_MARGIN of the data, each starting
-        at intensity 1 and set to refine"""
-        peaks = self.all_peaks(float(data.wavelength))
+    def index(self, data: ScatteringData, wavelength: float) -> None:
+        """Fix the peaks: those within INDEX_MARGIN of the data at wavelength
+        (Angstrom), each starting at intensity 1 and set to refine"""
+        peaks = self.all_peaks(wavelength)
         low = float(np.min(data.x)) - INDEX_MARGIN
         high = float(np.max(data.x)) + INDEX_MARGIN
         self.peaks = [
@@ -313,12 +317,14 @@ class HklPhase(Phase):
             a, b, c, *(float(np.radians(angle)) for angle in (alpha, beta, gamma))
         )
 
-    def phase_profile(self, data: ScatteringData, zero_offset: float) -> PhaseProfile:
+    def phase_profile(
+        self, data: ScatteringData, zero_offset: float, wavelength: float
+    ) -> PhaseProfile:
         if self.intensities is None:
-            self.index(data)
+            self.index(data, wavelength)
         assert self.intensities is not None
 
-        peaks = self.all_peaks(float(data.wavelength))
+        peaks = self.all_peaks(wavelength)
         missing = [name for name in self.peaks if name not in peaks.names]
         if missing:
             raise ValueError(

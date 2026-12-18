@@ -65,6 +65,7 @@ from xrpd_toolbox.core import (
     SerialisableNDArray,
     XRPDBaseModel,
 )
+from xrpd_toolbox.fit_engine.background import ChebyshevBackground
 from xrpd_toolbox.fit_engine.cell_geometry import lattice_to_metric
 from xrpd_toolbox.fit_engine.crystal_structure import ITC_TABLES
 from xrpd_toolbox.fit_engine.lattice import (
@@ -77,8 +78,15 @@ from xrpd_toolbox.fit_engine.lattice import (
     OrthorhombicLattice,
     TetragonalLattice,
 )
+from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
+from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
 from xrpd_toolbox.fit_engine.peaks import gaussian
-from xrpd_toolbox.fit_engine.radiation import Radiation
+from xrpd_toolbox.fit_engine.phases import HklPhase, Phases
+from xrpd_toolbox.fit_engine.profile_corrections import (
+    Microstructure,
+    SystematicShifts,
+)
+from xrpd_toolbox.fit_engine.radiation import Radiation, RadiationType
 from xrpd_toolbox.fit_engine.reflections import allowed_hkl_box, laue_canonical
 from xrpd_toolbox.utils.unit_conversion import q_space_to_d, two_theta_to_q
 
@@ -1176,9 +1184,13 @@ def index_pattern(
     )
 
 
-def index_and_refine(data: ScatteringData):
-
-    result = index_pattern(data)
+def index_and_refine(
+    data: ScatteringData, radiation: RadiationType | None = None
+) -> PatternRefinement:
+    """Index the pattern, then Le Bail fit its cell step by step. radiation:
+    eg. LabXray.from_anode("Cu") to fit every peak at Ka1 and Ka2 (see
+    PatternRefinement.radiation); None for the data's wavelength alone"""
+    result = index_pattern(data, radiation)
     result.display()
 
     microstructure = Microstructure()
@@ -1196,6 +1208,7 @@ def index_and_refine(data: ScatteringData):
         irf=irf,
         corrections=[shifts],
         zero_offset=Parameter(value=result.zero_offset, bounds=[-10, 10]),
+        radiation=radiation,
     )
     model.refine_none()
     assert phase.intensities is not None  # indexed when the model was made
@@ -1230,14 +1243,6 @@ def index_and_refine(data: ScatteringData):
 if __name__ == "__main__":
     from pathlib import Path
 
-    from xrpd_toolbox.fit_engine.background import ChebyshevBackground
-    from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
-    from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
-    from xrpd_toolbox.fit_engine.phases import HklPhase, Phases
-    from xrpd_toolbox.fit_engine.profile_corrections import (
-        Microstructure,
-        SystematicShifts,
-    )
     from xrpd_toolbox.opxrd import OpxrdPattern
 
     REPO = Path(__file__).resolve().parents[3]
