@@ -1257,7 +1257,7 @@ if __name__ == "__main__":
         data = opxrd_pattern.to_scattering_data(title=str(file))
         try:
             model = index_and_refine(data=data)
-        except Exception:
-            pass
+        except ValueError:
+            data.plot()
 
     # print(model.phases[0].lattice)

@@ -452,6 +452,7 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
         max_nfev: int = 1000,
         maxiter: int | None = None,
         callback: Callable[[np.ndarray], None] | None = None,
+        print_every: int = 10,
         verbose: bool = True,
         weighted: bool = True,
         **kwargs: Any,
@@ -465,7 +466,9 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
         step_time: seconds to pause at each step
         max_nfev, maxiter: limits for least_squares and minimize
         callback: called with the refined values at each step
-        verbose: also print the refined values at each step
+        print_every: print the fit statistics (reduced chi-squared, Rwp, Rp,
+            Rexp, GoF) every print_every steps; 0 never
+        verbose: print the refined values with them
         weighted: minimise sqrt(w) (y_obs - y_calc), w = 1 / sigma^2 (or
             Poisson weights, see calculate_weights); else y_obs - y_calc
         kwargs: passed to the optimiser
@@ -484,6 +487,7 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
             max_nfev,
             maxiter,
             callback,
+            print_every,
             verbose,
             weighted,
             self.threads,
@@ -698,6 +702,7 @@ def _refine(
     max_nfev: int,
     maxiter: int | None,
     callback: Callable[[np.ndarray], None] | None,
+    print_every: int,
     verbose: bool,
     weighted: bool,
     threads: int | None,
@@ -766,8 +771,12 @@ def _refine(
         if plot_state is not None and step % plot_every == 0:
             update_plot(model, plot_state)
         y_calc = model.calculate_profile()
-        residuals = (y_obs - np.asarray(y_calc, dtype=float)) * sqrt_weights
+        if print_every > 0 and step % print_every == 0:
+            _print_step(y_calc, x)
+        return (y_obs - np.asarray(y_calc, dtype=float)) * sqrt_weights
 
+    def _print_step(y_calc: np.ndarray, x: np.ndarray) -> None:
+        """The fit statistics, and with verbose the refined values"""
         reduced_chi_squared = calculate_reduced_chi_squared(
             y_calc=y_calc,
             y_obs=model.data.y,
@@ -798,8 +807,6 @@ def _refine(
                 print(f"{path:<40} : {value_str}")
 
             print()
-
-        return residuals
 
     # the solver (and the model evaluations it makes) with a limited number
     # of linear algebra threads, see Model.threads
