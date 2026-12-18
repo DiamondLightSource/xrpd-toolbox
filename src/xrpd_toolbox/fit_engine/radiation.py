@@ -173,7 +173,7 @@ class LabXray(Radiation):
         lines = [
             EmissionLine(
                 name=f"{anode} Ka1",
-                wavelength=Parameter(value=KA2_KA1_RATIO, refine=False, bounds=[0, 1]),
+                wavelength=to_parameter(value=ka1_wavelength, refine=False),
             )
         ]
         if ka2:

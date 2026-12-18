@@ -790,6 +790,8 @@ class Parameter(_Arithmetic):
             return data
         if isinstance(data, Parameter):  # eg. Parameter -> LatticeParameter
             return cls(**data._fields())
+        if isinstance(data, Expression):  # eg. 1 - other: constrained to it
+            return cls(expr=data)
         if isinstance(data, dict):
             try:
                 return cls(**data)
@@ -807,8 +809,9 @@ class Parameter(_Arithmetic):
 
     @classmethod
     def _validate_strict(cls, data: Any) -> Self:
-        # a Parameter (converted to this class if need be) or a saved one
-        # (dict). Not a number: give a Parameter, or use set_value
+        # a Parameter (converted to this class if need be), an Expression (a
+        # Parameter constrained to it) or a saved one (dict). Not a number:
+        # give a Parameter, or use set_value
         return cls.from_dict(data)
 
     def __copy__(self) -> Self:

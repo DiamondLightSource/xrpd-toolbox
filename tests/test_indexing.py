@@ -157,7 +157,8 @@ def test_drops_the_ka2_peaks_of_a_laboratory_tube():
     ka1, ka2 = cu.wavelengths()
     data, _ = simulate(from_cif("CeO2.cif"), wavelength=ka1)
     doublet, _ = simulate(from_cif("CeO2.cif"), wavelength=ka2, seed=1)
-    data.y = data.y + cu.intensities()[1] * (doublet.y - 100)
+    ka1_share, ka2_share = cu.intensities()
+    data.y = data.y + ka2_share / ka1_share * (doublet.y - 100)
 
     single = find_peaks(data, cu)
     both = find_peaks(data)
@@ -297,7 +298,8 @@ def test_indexes_ka1_and_ka2_given_the_radiation():
     ka1, ka2 = cu.wavelengths()
     data, _ = simulate(from_cif("CeO2.cif"), wavelength=ka1)
     doublet, _ = simulate(from_cif("CeO2.cif"), wavelength=ka2, seed=1)
-    data.y = data.y + cu.intensities()[1] * (doublet.y - 100)
+    ka1_share, ka2_share = cu.intensities()
+    data.y = data.y + ka2_share / ka1_share * (doublet.y - 100)
     data.wavelength = Parameter(ka1, refine=False)
 
     result = index_pattern(data, radiation=cu)

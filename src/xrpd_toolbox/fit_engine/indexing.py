@@ -250,7 +250,8 @@ def _drop_satellites(
     if len(wavelengths) < 2 or data.x_unit != "tth":
         return keep
     d = x_to_d(x, data)
-    relative = radiation.intensities()
+    shares = radiation.intensities()
+    relative = shares / shares[0]
     for i in np.argsort(intensity)[::-1]:
         if not keep[i]:
             continue
