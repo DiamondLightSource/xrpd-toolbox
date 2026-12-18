@@ -52,7 +52,7 @@ import itertools
 import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal, NamedTuple, TypeAlias
+from typing import NamedTuple
 
 import numpy as np
 from pydantic import Field
@@ -68,6 +68,7 @@ from xrpd_toolbox.core import (
 from xrpd_toolbox.fit_engine.cell_geometry import lattice_to_metric
 from xrpd_toolbox.fit_engine.crystal_structure import ITC_TABLES
 from xrpd_toolbox.fit_engine.lattice import (
+    CrystalSystem,
     CubicLattice,
     HexagonalLattice,
     LatticeParameter,
@@ -80,10 +81,6 @@ from xrpd_toolbox.fit_engine.peaks import gaussian
 from xrpd_toolbox.fit_engine.radiation import Radiation
 from xrpd_toolbox.fit_engine.reflections import allowed_hkl_box, laue_canonical
 from xrpd_toolbox.utils.unit_conversion import q_space_to_d, two_theta_to_q
-
-CrystalSystem: TypeAlias = Literal[
-    "cubic", "hexagonal", "tetragonal", "orthorhombic", "monoclinic"
-]
 
 # highest symmetry first: the order they are preferred in
 CRYSTAL_SYSTEMS: tuple[CrystalSystem, ...] = (

@@ -8,7 +8,7 @@ lattice contains exactly its free parameters.
 """
 
 from abc import abstractmethod
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeAlias
 
 import numpy as np
 from pydantic import Field
@@ -19,6 +19,16 @@ from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
 MIN_POSSIBLE_LATTICE = (
     0.53  # Single hydrogen atom is 0.53 angstroms so it can never be smaller than this
 )
+
+CrystalSystem: TypeAlias = Literal[
+    "cubic",
+    "hexagonal",
+    "rhombohedral",
+    "tetragonal",
+    "orthorhombic",
+    "monoclinic",
+    "triclinic",
+]
 
 
 class LatticeParameter(Parameter):
@@ -37,6 +47,8 @@ class Lattice(RefinementBaseModel):
     free parameters and implement cell().
 
     Lengths a, b, c in Angstrom; angles alpha, beta, gamma in degrees."""
+
+    crystal_system: CrystalSystem
 
     @abstractmethod
     def cell(self) -> CellParameters:
@@ -77,7 +89,7 @@ class Lattice(RefinementBaseModel):
 class TriclinicLattice(Lattice):
     """The most general lattice: a, b, c, alpha, beta, gamma all independent"""
 
-    lattice_type: Literal["triclinic"] = "triclinic"
+    crystal_system: CrystalSystem = "triclinic"
     a: LatticeParameter
     b: LatticeParameter
     c: LatticeParameter
@@ -99,7 +111,7 @@ class TriclinicLattice(Lattice):
 class MonoclinicLattice(Lattice):
     """alpha = gamma = 90"""
 
-    lattice_type: Literal["monoclinic"] = "monoclinic"
+    crystal_system: CrystalSystem = "monoclinic"
     a: LatticeParameter
     b: LatticeParameter
     c: LatticeParameter
@@ -112,7 +124,7 @@ class MonoclinicLattice(Lattice):
 class OrthorhombicLattice(Lattice):
     """alpha = beta = gamma = 90"""
 
-    lattice_type: Literal["orthorhombic"] = "orthorhombic"
+    crystal_system: CrystalSystem = "orthorhombic"
     a: LatticeParameter
     b: LatticeParameter
     c: LatticeParameter
@@ -124,7 +136,7 @@ class OrthorhombicLattice(Lattice):
 class TetragonalLattice(Lattice):
     """a = b and alpha = beta = gamma = 90"""
 
-    lattice_type: Literal["tetragonal"] = "tetragonal"
+    crystal_system: CrystalSystem = "tetragonal"
     a: LatticeParameter
     c: LatticeParameter
 
@@ -138,7 +150,7 @@ class HexagonalLattice(Lattice):
     of hexagonal, trigonal and (as the symmetry tables give them, eg.
     "R -3 m :H") rhombohedral space groups"""
 
-    lattice_type: Literal["hexagonal"] = "hexagonal"
+    crystal_system: CrystalSystem = "hexagonal"
     a: LatticeParameter
     c: LatticeParameter
 
@@ -151,7 +163,7 @@ class RhombohedralLattice(Lattice):
     """a = b = c and alpha = beta = gamma: rhombohedral axes, only for a cell
     given on them (the symmetry tables put R groups on hexagonal axes)"""
 
-    lattice_type: Literal["rhombohedral"] = "rhombohedral"
+    crystal_system: CrystalSystem = "rhombohedral"
     a: LatticeParameter
     alpha: Parameter
 
@@ -163,7 +175,7 @@ class RhombohedralLattice(Lattice):
 class CubicLattice(Lattice):
     """a = b = c and alpha = beta = gamma = 90"""
 
-    lattice_type: Literal["cubic"] = "cubic"
+    crystal_system: CrystalSystem = "cubic"
     a: LatticeParameter
 
     def cell(self) -> CellParameters:
