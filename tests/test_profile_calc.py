@@ -3,10 +3,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.background import Background, LinearInterpolationBackground
 from xrpd_toolbox.fit_engine.fit_statistics import calculate_rwp
-from xrpd_toolbox.fit_engine.fitting_core import ScatteringData, refine_model
+from xrpd_toolbox.fit_engine.fitting_core import refine_model
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import (
     TCHZ,
@@ -15,7 +14,8 @@ from xrpd_toolbox.fit_engine.peak_shape_functions import (
     ModifiedPearsonVII,
 )
 from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
-from xrpd_toolbox.utils.unit_conversion import beam_energy_to_wavelength
+from xrpd_toolbox.fit_engine.radiation import SynchrotronXray
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 # Paths relative to this test file
 TEST_DIR = Path(__file__).parent
@@ -44,14 +44,8 @@ def test_refine_silicon_save_reload_and_refine_again(tmp_path: Path):
     si_cif = CIF_DIR / "Si.cif"
     assert si_cif.exists(), f"CIF file not found: {si_cif}"
 
-    beam_energy = 15
-    wavelength = beam_energy_to_wavelength(beam_energy)
-
     data = ScatteringData.from_xye(
-        str(DATA_FILE),
-        x_unit="tth",
-        radiation_type="xray",
-        wavelength=Parameter(value=wavelength, refine=False),
+        str(DATA_FILE), x_unit="tth", radiation=SynchrotronXray.from_energy(15)
     )
 
     background = LinearInterpolationBackground.estimate(data.x, data.y, points=5)
@@ -99,7 +93,7 @@ def test_refine_silicon_save_reload_and_refine_again(tmp_path: Path):
 )
 def test_profile_is_stored_and_saved(tmp_path: Path):
     data = ScatteringData.from_xye(
-        DATA_FILE, x_unit="tth", radiation_type="xray", wavelength=0.8266
+        DATA_FILE, x_unit="tth", radiation=SynchrotronXray.from_wavelength(0.8266)
     ).trim_data(x_min=5)
     model = PatternRefinement(
         data=data,
@@ -136,7 +130,7 @@ def test_profile_is_stored_and_saved(tmp_path: Path):
 )
 def test_two_phase_refinement(tmp_path: Path):
     data = ScatteringData.from_xye(
-        DATA_FILE, x_unit="tth", radiation_type="xray", wavelength=0.8266
+        DATA_FILE, x_unit="tth", radiation=SynchrotronXray.from_wavelength(0.8266)
     ).trim_data(x_min=5)
     model = PatternRefinement(
         data=data,
@@ -180,7 +174,7 @@ def test_two_phase_refinement(tmp_path: Path):
 )
 def test_refine_silicon_with_other_peak_shapes(tmp_path: Path, irf_cls):
     data = ScatteringData.from_xye(
-        DATA_FILE, x_unit="tth", radiation_type="xray", wavelength=0.8266
+        DATA_FILE, x_unit="tth", radiation=SynchrotronXray.from_wavelength(0.8266)
     ).trim_data(x_min=5)
     model = PatternRefinement(
         data=data,

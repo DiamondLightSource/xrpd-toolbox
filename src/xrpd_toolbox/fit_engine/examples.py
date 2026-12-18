@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
+from xrpd_toolbox.core import Parameter, ParameterArray
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
 from xrpd_toolbox.fit_engine.indexing import index_and_refine
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
@@ -21,8 +21,9 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     SystematicShifts,
     UnpolarisedXrays,
 )
+from xrpd_toolbox.fit_engine.radiation import LabXray, SynchrotronXray
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 from xrpd_toolbox.opxrd import OpxrdPattern
-from xrpd_toolbox.utils.unit_conversion import beam_energy_to_wavelength
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -34,8 +35,7 @@ def refine_silicon() -> PatternRefinement:
     data = ScatteringData.from_xye(
         REPO / "tests" / "data" / "i11" / "1410696_summed_mythen3.xye",
         x_unit="tth",
-        radiation_type="xray",
-        wavelength=Parameter(value=beam_energy_to_wavelength(15), bounds=[0, np.inf]),
+        radiation=SynchrotronXray.from_energy(15),  # keV
     )
     # below ~3 deg the data is direct beam / beamstop scatter, which no
     # smooth background can follow. Si 111 is at ~15 deg
@@ -72,7 +72,7 @@ def refine_silicon() -> PatternRefinement:
 
     step(phase.scale)
     step(
-        model.data.wavelength,
+        model.data.radiation,  # its wavelength
         model.zero_offset,
         model.background,
     )
@@ -131,9 +131,9 @@ def refine_gdohco3() -> PatternRefinement:
     ICSD structure (Tahara et al., Z. Kristallogr. 222, 326 (2007))"""
     data = ScatteringData.from_xye(
         REPO / "tests" / "data" / "cw_xrd" / "GdOHCO3.xy",
-        wavelength=1.5406,  # Cu K-alpha1: a laboratory source, fixed
         x_unit="tth",
-        radiation_type="xray",
+        # a laboratory source, monochromated to Cu K-alpha1
+        radiation=LabXray.from_anode("Cu", ka2=False),
     )
 
     irf = TCHZ()
@@ -211,9 +211,8 @@ def le_bail_gdohco3() -> PatternRefinement:
     the fit stalls at Rwp ~7%)"""
     data = ScatteringData.from_xye(
         REPO / "tests" / "data" / "cw_xrd" / "GdOHCO3.xy",
-        wavelength=1.5406,
         x_unit="tth",
-        radiation_type="xray",
+        radiation=LabXray.from_anode("Cu", ka2=False),
     )
 
     irf = TCHZ()
@@ -256,15 +255,15 @@ def le_bail_ka_doublet() -> PatternRefinement:
     """A laboratory Cu pattern (opXRD HKUST/HKUST-B/pattern_460, outside the
     repository) indexed and Le Bail fitted at both Ka1 and Ka2 (see LabXray):
     every reflection gives a peak at each, Ka2 at half Ka1's intensity, and
-    then that intensity is refined too. When written: Rwp 12.2% (11.9% with
-    Ka2's intensity refined, to 0.504), against 47.5% with Ka1 alone"""
+    then that intensity is refined too. When written: Rwp 12.2% (12.1% with
+    Ka2's intensity refined, to 0.505), against 47.5% with Ka1 alone"""
     pattern = OpxrdPattern.load(
         REPO.parent / "outputs" / "opxrd" / "HKUST" / "HKUST-B" / "pattern_460.json"
     )
-    radiation = pattern.radiation()
-    assert radiation is not None  # its label gives Cu Ka1 and Ka2
     data = pattern.to_scattering_data(title="HKUST-B pattern_460")
-    model = index_and_refine(data, radiation=radiation)
+    radiation = data.radiation  # its label gives Cu Ka1 and Ka2
+    assert isinstance(radiation, LabXray)
+    model = index_and_refine(data)
 
     ka2 = radiation.lines[1].relative_intensity
     model.refine_parameters(ka2)

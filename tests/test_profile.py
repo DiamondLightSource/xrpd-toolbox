@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import Parameter, ScatteringData
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.background import LinearInterpolationBackground
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
@@ -13,6 +13,8 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     ProfileCorrection,
     SampleDisplacement,
 )
+from xrpd_toolbox.fit_engine.radiation import SynchrotronXray
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
@@ -21,7 +23,11 @@ def make_model(**kwargs) -> PatternRefinement:
     x = np.linspace(10, 80, 7001)
     y = 100 + 0.5 * x
     data = ScatteringData(
-        title="test", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8, refine=False)
+        title="test",
+        x=x,
+        y=y,
+        x_unit="tth",
+        radiation=SynchrotronXray.from_wavelength(0.8),
     )
     return PatternRefinement(
         data=data,

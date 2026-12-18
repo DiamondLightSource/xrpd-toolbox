@@ -38,7 +38,6 @@ from xrpd_toolbox.core import (
     LINK_PATHS,
     Parameter,
     ParameterArray,
-    ScatteringData,
     XRPDBaseModel,
     XYEData,
 )
@@ -108,7 +107,7 @@ def _iter_leaves(
     elif isinstance(value, RefinementBaseModel):
         yield from value.iter_leaves(path)
     elif isinstance(value, XRPDBaseModel):
-        # plain models that can still hold Parameters, eg. ScatteringData.wavelength
+        # plain models that can still hold Parameters, eg. ScatteringData.radiation
         for name in type(value).model_fields:
             yield from _iter_leaves(getattr(value, name), path + (name,))
     elif isinstance(value, list | tuple):
@@ -385,7 +384,8 @@ class Component(RefinementBaseModel):
         return cls.__name__
 
 
-ModelDataVar = TypeVar("ModelDataVar", XYEData, ScatteringData)
+# eg. ScatteringData (see scattering_data)
+ModelDataVar = TypeVar("ModelDataVar", bound=XYEData)
 
 
 class Model(RefinementBaseModel, Generic[ModelDataVar]):

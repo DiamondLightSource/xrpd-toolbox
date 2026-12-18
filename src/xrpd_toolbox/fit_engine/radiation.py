@@ -1,19 +1,19 @@
 """The incident radiation: x-rays or neutrons, and their wavelengths.
 
-A model stores one as `radiation: RadiationType`.
+ScatteringData holds one as `radiation: RadiationType`.
 
-    SynchrotronXray(wavelength=Parameter(value=0.826, refine=False))
+    SynchrotronXray.from_wavelength(0.826)   # Angstrom
     SynchrotronXray.from_energy(15)          # keV
     LabXray.from_anode("Cu")                 # Cu Ka1 + Ka2
     LabXray.from_anode("Cu", ka2=False)      # Ka1 only
+    ConstantWavelengthNeutron.from_wavelength(1.594)
 
-Everything here is constant wavelength (x is 2theta in degrees). Neutrons
-will be further subclasses: constant wavelength neutrons only need
-kind = "neutron" and polarisation_fraction = 1; time-of-flight needs its own
-d <-> x conversion (see unit_conversion.d_to_tof).
+Everything here is constant wavelength (x is 2theta in degrees):
+time-of-flight neutrons will need their own d <-> x conversion (see
+unit_conversion.d_to_tof).
 """
 
-from typing import Annotated, Any, ClassVar, Literal, TypeAlias
+from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias
 
 import numpy as np
 from pydantic import Field
@@ -122,28 +122,51 @@ class Radiation(Component):
         return [Polarisation(fraction=fraction)]
 
 
-class SynchrotronXray(Radiation):
-    """A monochromatic synchrotron x-ray beam.
+class Monochromatic(Radiation):
+    """The base of a beam of one wavelength.
 
     wavelength: Angstrom. To refine it against a standard (eg. Si), fix the
-        standard's lattice parameter: the two are 100% correlated.
+        standard's lattice parameter: the two are 100% correlated."""
+
+    wavelength: Parameter = Parameter(value=1.0, refine=False, bounds=[0, np.inf])
+
+    @classmethod
+    def from_wavelength(cls, wavelength: float, **kwargs: Any) -> Self:
+        """eg. SynchrotronXray.from_wavelength(0.826), the wavelength fixed"""
+        parameter = Parameter(value=wavelength, refine=False, bounds=[0, np.inf])
+        return cls(wavelength=parameter, **kwargs)
+
+    @classmethod
+    def from_energy(
+        cls, energy: float, unit: Literal["keV", "eV"] = "keV", **kwargs: Any
+    ) -> Self:
+        return cls.from_wavelength(
+            beam_energy_to_wavelength(energy, unit=unit), **kwargs
+        )
+
+    def wavelengths(self) -> np.ndarray:
+        return np.array([float(self.wavelength)])
+
+
+class SynchrotronXray(Monochromatic):
+    """A monochromatic synchrotron x-ray beam.
+
     polarisation_fraction: ~0.95 - 1 for a vertical scattering plane (eg. I11)."""
 
     radiation_type: Literal["synchrotron_xray"] = "synchrotron_xray"
     kind: ClassVar[RadiationKind] = "xray"
 
-    wavelength: Parameter = Parameter(value=1.0, refine=False, bounds=[0, np.inf])
     polarisation_fraction: float = Field(default=0.95, ge=0, le=1)
 
-    @classmethod
-    def from_energy(
-        cls, energy: float, unit: Literal["keV", "eV"] = "keV", **kwargs: Any
-    ) -> "SynchrotronXray":
-        wavelength = beam_energy_to_wavelength(energy, unit=unit)
-        return cls(wavelength=to_parameter(wavelength, refine=False), **kwargs)
 
-    def wavelengths(self) -> np.ndarray:
-        return np.array([float(self.wavelength)])
+class ConstantWavelengthNeutron(Monochromatic):
+    """A monochromatic neutron beam: unpolarised, so no polarisation
+    correction"""
+
+    radiation_type: Literal["cw_neutron"] = "cw_neutron"
+    kind: ClassVar[RadiationKind] = "neutron"
+
+    polarisation_fraction: float = Field(default=1.0, ge=0, le=1)
 
 
 class EmissionLine(RefinementBaseModel):

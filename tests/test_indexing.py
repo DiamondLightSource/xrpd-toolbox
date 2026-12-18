@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import Parameter, ScatteringData
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.atom import Atom, Atoms
 from xrpd_toolbox.fit_engine.background import ConstantBackground
 from xrpd_toolbox.fit_engine.crystal_structure import Structure
@@ -27,9 +27,14 @@ from xrpd_toolbox.fit_engine.lattice import (
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.phases import HklPhase, Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile_corrections import Polarisation
-from xrpd_toolbox.fit_engine.radiation import LabXray
+from xrpd_toolbox.fit_engine.radiation import (
+    ConstantWavelengthNeutron,
+    LabXray,
+    RadiationType,
+    SynchrotronXray,
+)
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 from xrpd_toolbox.utils.unit_conversion import (
-    beam_energy_to_wavelength,
     q_space_to_d,
     two_theta_to_q,
 )
@@ -45,18 +50,17 @@ TWO_THETA = np.arange(5, 140, 0.01)
 
 def simulate(
     structure: Structure,
-    wavelength: float = CU_KA1,
+    radiation: RadiationType | None = None,
     x: np.ndarray = TWO_THETA,
     seed: int = 0,
 ) -> tuple[ScatteringData, PatternRefinement]:
-    """A pattern of the structure: the strongest peak 10^4 counts, on a
-    background of 100, with Poisson noise"""
+    """A pattern of the structure (by default at CU_KA1 alone): the strongest
+    peak 10^4 counts, on a background of 100, with Poisson noise"""
     data = ScatteringData(
         title="simulated",
         x=x,
         y=np.ones_like(x),
-        wavelength=Parameter(wavelength, refine=False),
-        radiation_type="xray",
+        radiation=radiation or SynchrotronXray.from_wavelength(CU_KA1),
     )
     model = PatternRefinement(
         data=data,
@@ -153,15 +157,11 @@ def test_finds_every_peak_and_nothing_else():
 
 
 def test_drops_the_ka2_peaks_of_a_laboratory_tube():
-    cu = LabXray.from_anode("Cu")
-    ka1, ka2 = cu.wavelengths()
-    data, _ = simulate(from_cif("CeO2.cif"), wavelength=ka1)
-    doublet, _ = simulate(from_cif("CeO2.cif"), wavelength=ka2, seed=1)
-    ka1_share, ka2_share = cu.intensities()
-    data.y = data.y + ka2_share / ka1_share * (doublet.y - 100)
+    data, _ = simulate(from_cif("CeO2.cif"), LabXray.from_anode("Cu"))
 
-    single = find_peaks(data, cu)
-    both = find_peaks(data)
+    single = find_peaks(data)
+    ka1_only = LabXray.from_anode("Cu", ka2=False)
+    both = find_peaks(data.model_copy(update={"radiation": ka1_only}))
     assert len(both.x) > len(single.x)
     assert len(single.x) == len(find_peaks(simulate(from_cif("CeO2.cif"))[0]).x)
 
@@ -259,8 +259,7 @@ def test_indexes_data_in_q_or_d(unit):
         x=x,
         y=data.y,
         x_unit=unit,
-        wavelength=Parameter(CU_KA1, refine=False),
-        radiation_type="xray",
+        radiation=SynchrotronXray.from_wavelength(CU_KA1),
     )
 
     result = index_pattern(converted)
@@ -274,7 +273,9 @@ def test_indexes_data_in_q_or_d(unit):
 
 def test_indexes_synchrotron_data():
     truth = from_cif("Si.cif")
-    data, _ = simulate(truth, wavelength=0.8265, x=np.arange(2, 60, 0.005))
+    data, _ = simulate(
+        truth, SynchrotronXray.from_wavelength(0.8265), x=np.arange(2, 60, 0.005)
+    )
 
     result = index_pattern(data)
     assert result.spacegroup == "Fd-3m"
@@ -293,16 +294,10 @@ def test_refines_a_zero_offset():
 
 def test_indexes_ka1_and_ka2_given_the_radiation():
     """Unresolved at low angle, the Ka2 peaks are lines of their own at high
-    angle: given the radiation they are dropped"""
-    cu = LabXray.from_anode("Cu")
-    ka1, ka2 = cu.wavelengths()
-    data, _ = simulate(from_cif("CeO2.cif"), wavelength=ka1)
-    doublet, _ = simulate(from_cif("CeO2.cif"), wavelength=ka2, seed=1)
-    ka1_share, ka2_share = cu.intensities()
-    data.y = data.y + ka2_share / ka1_share * (doublet.y - 100)
-    data.wavelength = Parameter(ka1, refine=False)
+    angle: the data's radiation drops them"""
+    data, _ = simulate(from_cif("CeO2.cif"), LabXray.from_anode("Cu"))
 
-    result = index_pattern(data, radiation=cu)
+    result = index_pattern(data)
     assert result.spacegroup == "Fm-3m"
     assert result.cell[0] == pytest.approx(5.4178, rel=5e-4)
 
@@ -329,8 +324,7 @@ def test_needs_d_for_time_of_flight():
         x=np.linspace(1000, 20000, len(data.x)),
         y=data.y,
         x_unit="tof",
-        wavelength=Parameter(1.0, refine=False),
-        radiation_type="tof-neutron",
+        radiation=ConstantWavelengthNeutron.from_wavelength(1.0),
     )
     with pytest.raises(NotImplementedError, match="difc"):
         index_pattern(tof)
@@ -342,8 +336,7 @@ def test_needs_enough_peaks():
         title="flat",
         x=x,
         y=100 + 1000 * np.exp(-(((x - 15) / 0.05) ** 2)),
-        wavelength=Parameter(CU_KA1, refine=False),
-        radiation_type="xray",
+        radiation=SynchrotronXray.from_wavelength(CU_KA1),
     )
     with pytest.raises(ValueError, match="Too few peaks"):
         index_pattern(data)
@@ -360,8 +353,7 @@ def test_indexes_silicon_from_i11():
     data = ScatteringData.from_xye(
         REPO / "tests" / "data" / "i11" / "1410696_summed_mythen3.xye",
         x_unit="tth",
-        radiation_type="xray",
-        wavelength=beam_energy_to_wavelength(15),
+        radiation=SynchrotronXray.from_energy(15),
     ).trim_data(x_min=5.0)
 
     result = index_pattern(data)
@@ -375,8 +367,7 @@ def lab_data(name: str) -> ScatteringData:
     return ScatteringData.from_xye(
         REPO / "tests" / "data" / "cw_xrd" / name,
         x_unit="tth",
-        radiation_type="lab-xray",
-        wavelength=CU_KA1,
+        radiation=LabXray.from_anode("Cu", ka2=False),
     )
 
 

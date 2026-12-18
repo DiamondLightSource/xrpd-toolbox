@@ -306,7 +306,7 @@ def check(path: Path, root: Path, tolerance: float, include_unlabelled: bool) ->
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            result = index_pattern(pattern.to_scattering_data(), pattern.radiation())
+            result = index_pattern(pattern.to_scattering_data())
         except Exception as error:
             return {
                 **row,

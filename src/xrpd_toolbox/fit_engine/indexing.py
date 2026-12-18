@@ -6,10 +6,10 @@ phase, from its peak positions alone.
     result.spacegroup     # eg. "Fd-3m"
     HklPhase.from_cell(result.spacegroup, *result.cell)   # then a Le Bail fit
 
-What is used about the data: its x (2theta, Q or d, as data.x_unit says), the
-wavelength (to convert 2theta to d), the radiation_type ("lab-xray": a flat
-plate, whose displacement is refined with the cell) and, optionally, a
-Radiation (to drop the Ka2 peaks of a laboratory tube). Time-of-flight data
+What is used about the data: its x (2theta, Q or d, as data.x_unit says) and
+its radiation: the main wavelength (to convert 2theta to d), any other lines
+(eg. Ka2, whose peaks are dropped) and whether it is a LabXray (a flat plate,
+whose displacement is refined with the cell). Time-of-flight data
 needs its d-spacings (x_unit "d"): the data holds no difc / difa to convert
 it.
 
@@ -61,7 +61,6 @@ from scipy.optimize import curve_fit
 
 from xrpd_toolbox.core import (
     Parameter,
-    ScatteringData,
     SerialisableNDArray,
     XRPDBaseModel,
 )
@@ -86,8 +85,9 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     Microstructure,
     SystematicShifts,
 )
-from xrpd_toolbox.fit_engine.radiation import Radiation, RadiationType
+from xrpd_toolbox.fit_engine.radiation import LabXray
 from xrpd_toolbox.fit_engine.reflections import allowed_hkl_box, laue_canonical
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 from xrpd_toolbox.utils.unit_conversion import q_space_to_d, two_theta_to_q
 
 # highest symmetry first: the order they are preferred in
@@ -249,10 +249,10 @@ def _drop_satellites(
     intensity: np.ndarray,
     fwhm: np.ndarray,
     data: ScatteringData,
-    radiation: Radiation,
 ) -> np.ndarray:
     """Mask of the peaks that are not another line's (eg. Ka2's) copy of a
-    stronger peak"""
+    stronger peak, by the data's radiation"""
+    radiation = data.radiation
     wavelengths = radiation.wavelengths()
     keep = np.ones(len(x), dtype=bool)
     if len(wavelengths) < 2 or data.x_unit != "tth":
@@ -273,7 +273,6 @@ def _drop_satellites(
 
 def find_peaks(
     data: ScatteringData,
-    radiation: Radiation | None = None,
     min_height: float = 0.002,
     significance: float = 8.0,
     tolerance: float = 0.25,
@@ -285,13 +284,13 @@ def find_peaks(
     prominent as it is high (the dips beside it are noise too).
 
     Each position is fitted (a Gaussian), and may be off by tolerance times
-    its FWHM (at least a step of the data). radiation: with more than one
-    wavelength (eg. LabXray with Ka1 + Ka2) the peaks of the other lines are
-    dropped.
+    its FWHM (at least a step of the data). If the data's radiation has more
+    than one wavelength (eg. LabXray with Ka1 + Ka2) the peaks of the other
+    lines are dropped.
 
     The shifts that may be refined with a cell (see ObservedPeaks): for
-    2theta data a zero offset, and if displacement (by default for
-    "lab-xray" data: a flat plate) a sample displacement. A capillary's
+    2theta data a zero offset, and if displacement (by default for a LabXray:
+    a flat plate) a sample displacement. A capillary's
     displacement is too like a change of cell to refine with it."""
     order = np.argsort(data.x)
     x = np.asarray(data.x, dtype=float)[order]
@@ -327,8 +326,8 @@ def find_peaks(
     real = fwhm >= 0.35 * width * step
     centres, fwhm, intensity = centres[real], fwhm[real], intensity[real]
 
-    if radiation is not None and len(centres):
-        keep = _drop_satellites(centres, intensity, fwhm, data, radiation)
+    if len(centres):
+        keep = _drop_satellites(centres, intensity, fwhm, data)
         centres, fwhm, intensity = centres[keep], fwhm[keep], intensity[keep]
 
     tolerance_x = np.maximum(tolerance * fwhm, step)
@@ -339,7 +338,7 @@ def find_peaks(
     q2_tolerance = np.abs(q2_high - q2_low) / 2
     dq2_dx = (q2_high - q2_low) / (2 * tolerance_x)
     if displacement is None:
-        displacement = data.radiation_type == "lab-xray"
+        displacement = isinstance(data.radiation, LabXray)
     if data.x_unit == "tth":
         cos_theta = np.cos(np.radians(centres / 2))
         shifts = np.column_stack([dq2_dx, dq2_dx * cos_theta][: 1 + displacement])
@@ -1127,18 +1126,16 @@ class IndexingResult(XRPDBaseModel):
 
 def index_pattern(
     data: ScatteringData,
-    radiation: Radiation | None = None,
     crystal_systems: Sequence[CrystalSystem] = CRYSTAL_SYSTEMS,
     n_lines: int = 20,
     max_cell_edge: float = 25.0,
     peaks: ObservedPeaks | None = None,
 ) -> IndexingResult:
     """Index a pattern: find its peaks, the cell that indexes them, and the
-    space group. radiation: only needed to drop the peaks of a laboratory
-    tube's Ka2 (see find_peaks). peaks: found already (eg. by find_peaks
-    with other settings)."""
+    space group. peaks: found already (eg. by find_peaks with other
+    settings)."""
     if peaks is None:
-        peaks = find_peaks(data, radiation)
+        peaks = find_peaks(data)
     solutions = index_peaks(
         peaks,
         crystal_systems=crystal_systems,
@@ -1184,13 +1181,11 @@ def index_pattern(
     )
 
 
-def index_and_refine(
-    data: ScatteringData, radiation: RadiationType | None = None
-) -> PatternRefinement:
-    """Index the pattern, then Le Bail fit its cell step by step. radiation:
-    eg. LabXray.from_anode("Cu") to fit every peak at Ka1 and Ka2 (see
-    PatternRefinement.radiation); None for the data's wavelength alone"""
-    result = index_pattern(data, radiation)
+def index_and_refine(data: ScatteringData) -> PatternRefinement:
+    """Index the pattern, then Le Bail fit its cell step by step, every peak
+    at each of the data's wavelengths (eg. Ka1 and Ka2, see
+    Radiation.emission_lines)"""
+    result = index_pattern(data)
     result.display()
 
     microstructure = Microstructure()
@@ -1208,7 +1203,6 @@ def index_and_refine(
         irf=irf,
         corrections=[shifts],
         zero_offset=Parameter(value=result.zero_offset, bounds=[-10, 10]),
-        radiation=radiation,
     )
     model.refine_none()
     assert phase.intensities is not None  # indexed when the model was made
@@ -1251,8 +1245,7 @@ if __name__ == "__main__":
     # data = ScatteringData.from_xye(
     #     REPO / "tests" / "data" / "cw_xrd" / "GdFm.xy",
     #     x_unit="tth",
-    #     radiation_type="lab-xray",
-    #     wavelength=K_ALPHA_WAVELENGTHS["Cu"][0],
+    #     radiation=LabXray.from_anode("Cu", ka2=False),
     # )
 
     OPXRD = REPO.parent / "outputs" / "opxrd"
@@ -1264,10 +1257,9 @@ if __name__ == "__main__":
 
         file.resolve()
         opxrd_pattern = OpxrdPattern.load(file)
-        radiation = opxrd_pattern.radiation()
         data = opxrd_pattern.to_scattering_data(title=str(file))
         try:
-            model = index_and_refine(data=data, radiation=radiation)
+            model = index_and_refine(data=data)
         except Exception:
             pass
 

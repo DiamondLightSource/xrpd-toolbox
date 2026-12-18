@@ -7,12 +7,14 @@ import numpy as np
 import pytest
 
 import xrpd_toolbox.fit_engine.crystal_structure as crystal_structure
-from xrpd_toolbox.core import Parameter, ScatteringData
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.background import LinearInterpolationBackground
 from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.fit_engine.lattice import LatticeParameter
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.phases import Phases, RietveldPhase
+from xrpd_toolbox.fit_engine.radiation import SynchrotronXray
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
@@ -94,7 +96,11 @@ def refined_silicon() -> PatternRefinement:
     y = 100 + 0.5 * x
     model = PatternRefinement(
         data=ScatteringData(
-            title="t", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8, refine=False)
+            title="t",
+            x=x,
+            y=y,
+            x_unit="tth",
+            radiation=SynchrotronXray.from_wavelength(0.8),
         ),
         phases=Phases.from_cif(CIF_DIR / "Si.cif"),
         background=LinearInterpolationBackground.estimate(x, y, points=4),

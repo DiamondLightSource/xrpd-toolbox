@@ -12,7 +12,6 @@ from xrpd_toolbox.core import (
     VALUES_ONLY,
     Parameter,
     ParameterArray,
-    ScatteringData,
 )
 from xrpd_toolbox.fit_engine.background import (
     ChebyshevBackground,
@@ -26,6 +25,8 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     Polarisation,
     ProfileCorrection,
 )
+from xrpd_toolbox.fit_engine.radiation import SynchrotronXray
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
@@ -34,7 +35,11 @@ def make_model(**kwargs) -> PatternRefinement:
     x = np.linspace(10, 60, 2001)
     y = 100 + 0.5 * x
     data = ScatteringData(
-        title="t", x=x, y=y, x_unit="tth", wavelength=Parameter(0.8, refine=False)
+        title="t",
+        x=x,
+        y=y,
+        x_unit="tth",
+        radiation=SynchrotronXray.from_wavelength(0.8),
     )
     kwargs.setdefault(
         "background", LinearInterpolationBackground.estimate(x, y, points=4)

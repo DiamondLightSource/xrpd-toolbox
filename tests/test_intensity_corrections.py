@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import DataType, Parameter, ScatteringData
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.intensity_corrections import (
     capillary_absorption,
     lorentz_factor,
@@ -22,6 +22,12 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     SampleDisplacement,
     SurfaceRoughness,
 )
+from xrpd_toolbox.fit_engine.radiation import (
+    ConstantWavelengthNeutron,
+    Monochromatic,
+    SynchrotronXray,
+)
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 SI = Path(__file__).resolve().parents[1] / "cifs" / "Si.cif"
 THETA = np.radians(np.array([5.0, 20.0, 45.0, 60.0]))
@@ -89,23 +95,24 @@ def test_surface_roughness_starts_smooth_and_corrects_the_intensities():
     )
 
 
-def make_model(radiation_type: DataType = "xray", **kwargs) -> PatternRefinement:
+def make_model(
+    radiation: type[Monochromatic] = SynchrotronXray, **kwargs
+) -> PatternRefinement:
     x = np.linspace(10, 80, 7001)
     data = ScatteringData(
         title="test",
         x=x,
         y=np.ones_like(x),
         x_unit="tth",
-        wavelength=Parameter(0.8, refine=False),
-        radiation_type=radiation_type,
+        radiation=radiation.from_wavelength(0.8),
     )
     return PatternRefinement(data=data, phases=Phases.from_cif(SI), **kwargs)
 
 
 def test_x_rays_are_corrected_for_polarisation_by_default_and_neutrons_are_not():
-    assert [type(c) for c in make_model("xray").corrections] == [Polarisation]
-    assert make_model("xray").get_correction(Polarisation).fraction == 0.95
-    assert make_model("cw-neutron").corrections == []
+    assert [type(c) for c in make_model().corrections] == [Polarisation]
+    assert make_model().get_correction(Polarisation).fraction == 0.95
+    assert make_model(ConstantWavelengthNeutron).corrections == []
 
 
 def test_polarisation_and_absorption_correct_the_intensities():

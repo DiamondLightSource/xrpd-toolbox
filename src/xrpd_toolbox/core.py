@@ -21,7 +21,6 @@ from typing import (
     overload,
 )
 
-import matplotlib.pyplot as plt
 import numpy as np
 import toml
 import yaml
@@ -1342,106 +1341,6 @@ class XYEData(XRPDBaseModel):
         xye_out_data = np.stack((self.x, self.y, error), axis=-1)
 
         np.savetxt(filepath, xye_out_data, fmt="%.6f", delimiter=" ", newline="\n")
-
-
-# TODO: Decide whether better to put x_unit into XYEData, remove generic ModelDataVar
-# and then get data type from Radiation class -
-# but the type of radiation is inherently linked to data... so multi phase/radia stuff
-class ScatteringData(XYEData):
-    x_unit: XUnit = "tth"  # type: ignore[override]
-    wavelength: Parameter  # for x-ray or CW neutron data
-    radiation_type: DataType = "xray"
-
-    @model_validator(mode="after")
-    def validate_data_units(self):
-        if self.radiation_type == "xray":
-            assert self.x_unit != "tof", "x_unit cannot be 'tof' for xray data"
-
-        return self
-
-    def plot(self, show: bool = True):
-        plt.figure(figsize=(16, 10))
-        plt.errorbar(self.x, self.y, yerr=self.e, fmt="o", label="Data")
-        plt.xlabel(f"{self.x_unit}")
-        plt.ylabel("Intensity (a.u.)")
-        plt.title(f"Scattering Data ({self.radiation_type})")
-
-        if show:
-            plt.legend()
-            plt.show()
-
-    # If this doesn't accept the data format:
-    # I recommend using POWDLL to convert data to TOPAS style .xye format
-    @classmethod
-    def from_xye(
-        cls,
-        filepath: str | Path,
-        x_unit: XUnit,
-        radiation_type: DataType,
-        wavelength: float | Parameter,
-    ) -> ScatteringData:
-        """Loads scattering data from a CSV file. The file should have 3 (or 2) columns:
-        x, y and optionally e (error)
-        Equivalent the TOPAS xye format
-        """
-
-        if isinstance(wavelength, Parameter):
-            wavelength = wavelength
-        else:
-            wavelength = Parameter(value=wavelength, refine=False)
-
-        try:
-            x, y, e = np.genfromtxt(str(filepath), unpack=True, dtype=float)
-        except ValueError:
-            x, y = np.genfromtxt(str(filepath), unpack=True, dtype=float)
-            e = None
-
-        return cls(
-            title=Path(filepath).stem,
-            x=x,
-            y=y,
-            e=e,
-            x_unit=x_unit,
-            radiation_type=radiation_type,
-            wavelength=wavelength,
-            filepath=str(filepath),
-        )
-
-    @classmethod
-    def from_fullprof(
-        cls,
-        filepath: str | Path,
-        x_unit: XUnit,
-        radiation_type: DataType,
-        wavelength: float | Parameter,
-    ) -> ScatteringData:
-        """Loads scattering data from a .xy or .dat file.
-        The file should have 3 columns x, y and error
-        Equivalent the fullprof INSTRM=10 format
-        """
-
-        if isinstance(wavelength, Parameter):
-            wavelength = wavelength
-        else:
-            wavelength = Parameter(value=wavelength, refine=False)
-        x, y, e = np.genfromtxt(
-            str(filepath),
-            skip_header=1,
-            comments="!",
-            unpack=True,
-            dtype=float,
-        )
-
-        return cls(
-            title=Path(filepath).stem,
-            x=x,
-            y=y,
-            e=e,
-            x_unit=x_unit,
-            radiation_type=radiation_type,
-            wavelength=wavelength,
-            filepath=str(filepath),
-        )
 
 
 def check_parameters(maybe_parameters: Collection[Any]):

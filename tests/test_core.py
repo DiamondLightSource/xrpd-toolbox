@@ -7,7 +7,6 @@ from xrpd_toolbox.core import (
     Expression,
     Parameter,
     ParameterArray,
-    ScatteringData,
     XRPDBaseModel,
     XYEData,
     evaluate_expression,
@@ -16,6 +15,8 @@ from xrpd_toolbox.core import (
     to_ndarray,
 )
 from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
+from xrpd_toolbox.fit_engine.radiation import SynchrotronXray
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 
 def test_to_ndarray_converts_lists_and_preserves_ndarrays():
@@ -342,18 +343,18 @@ def test_scattering_data_from_xye_and_fullprof(tmp_path: Path):
     xye_file.write_text("1 2 0.1\n2 3 0.2\n")
 
     scattering = ScatteringData.from_xye(
-        str(xye_file), x_unit="tth", radiation_type="xray", wavelength=1.54
+        str(xye_file), x_unit="tth", radiation=SynchrotronXray.from_wavelength(1.54)
     )
     assert isinstance(scattering, ScatteringData)
     assert scattering.x_unit == "tth"
-    assert scattering.radiation_type == "xray"
-    assert float(scattering.wavelength) == pytest.approx(1.54)
+    assert isinstance(scattering.radiation, SynchrotronXray)
+    assert scattering.wavelength == pytest.approx(1.54)
 
     fullprof_file = tmp_path / "data.dat"
     fullprof_file.write_text("header\n1 2 0.1\n2 3 0.2\n")
 
     fullprof_data = ScatteringData.from_fullprof(
-        str(fullprof_file), x_unit="tth", radiation_type="xray", wavelength=2.0
+        str(fullprof_file), x_unit="tth", radiation=SynchrotronXray.from_wavelength(2.0)
     )
     assert isinstance(fullprof_data, ScatteringData)
     assert fullprof_data.e is not None
@@ -370,8 +371,7 @@ def _scattering_data() -> ScatteringData:
         y=x * 10,
         e=np.sqrt(x + 1),
         x_unit="tth",
-        radiation_type="xray",
-        wavelength=Parameter(value=0.8, refine=False),
+        radiation=SynchrotronXray.from_wavelength(0.8),
     )
 
 
@@ -385,10 +385,10 @@ def test_trim_data_keeps_inclusive_range_and_other_fields():
     np.testing.assert_array_equal(trimmed.y, [20, 30, 40, 50])
     assert trimmed.e is not None and len(trimmed.e) == 4
     assert trimmed.x_unit == "tth"
-    assert float(trimmed.wavelength) == 0.8
+    assert trimmed.wavelength == 0.8
     # original untouched, and Parameters are not shared
     assert len(data.x) == 11
-    assert trimmed.wavelength is not data.wavelength
+    assert trimmed.radiation is not data.radiation
 
 
 def test_trim_data_one_sided_and_without_errors():

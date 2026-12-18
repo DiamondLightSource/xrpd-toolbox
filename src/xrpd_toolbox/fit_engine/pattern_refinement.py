@@ -11,7 +11,7 @@ import numpy as np
 from pydantic import Field, computed_field
 from scipy import sparse
 
-from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
+from xrpd_toolbox.core import Parameter, ParameterArray
 from xrpd_toolbox.fit_engine.background import (
     Background,
     BackgroundType,
@@ -39,12 +39,10 @@ from xrpd_toolbox.fit_engine.phases import (
 )
 from xrpd_toolbox.fit_engine.profile import PhaseProfile, Profile
 from xrpd_toolbox.fit_engine.profile_corrections import (
-    Polarisation,
     ProfileCorrection,
     ProfileCorrectionType,
-    UnpolarisedXrays,
 )
-from xrpd_toolbox.fit_engine.radiation import RadiationType
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 CorrectionT = TypeVar("CorrectionT", bound=ProfileCorrection)
 IRFT = TypeVar("IRFT", bound=IRF)
@@ -69,21 +67,6 @@ LE_BAIL_ITERATIONS = 200
 START_MAX_H_L_RATIO = 0.5
 
 
-def _default_corrections(
-    data: ScatteringData, radiation: RadiationType | None
-) -> list[ProfileCorrectionType]:
-    """The radiation's (see Radiation.default_corrections), else from the
-    data: Polarisation for x-rays, synchrotron-like 0.95, or unpolarised
-    (0.5) for a laboratory source; nothing for neutrons"""
-    if radiation is not None:
-        return radiation.default_corrections()
-    if data.radiation_type == "xray":
-        return [Polarisation()]
-    if data.radiation_type == "lab-xray":
-        return [UnpolarisedXrays.model_copy(deep=True)]
-    return []
-
-
 class PatternRefinement(Model[ScatteringData]):
     """A whole-pattern model of powder data:
 
@@ -102,18 +85,14 @@ class PatternRefinement(Model[ScatteringData]):
 
     zero_offset: Parameter = Parameter(value=0, bounds=[-10, 10])
 
-    # the incident wavelengths (eg. LabXray.from_anode("Cu"): every reflection
-    # gives a peak at Ka1 and at Ka2), refined like any other parameters. None:
-    # the data's wavelength alone
-    radiation: RadiationType | None = None
-
     # instrument and sample corrections (polarisation, absorption, sample
-    # displacement...), applied to every phase. By default x-ray data are
-    # corrected for polarisation, see _default_corrections
+    # displacement...), applied to every phase. By default the data's
+    # radiation's (see Radiation.default_corrections): x-rays are corrected
+    # for polarisation
     corrections: list[ProfileCorrectionType] = Field(
-        default_factory=lambda validated: _default_corrections(
-            validated["data"], validated["radiation"]
-        )
+        default_factory=lambda validated: validated[
+            "data"
+        ].radiation.default_corrections()
     )
 
     irf: IntrumentResolutionFunction = Field(default=FCJPseudoVoigt())
@@ -355,25 +334,12 @@ class PatternRefinement(Model[ScatteringData]):
     def _calculate_background(self) -> np.ndarray:
         return self.background.calculate(x=self.data.x)
 
-    @property
-    def wavelength(self) -> float:
-        """The main wavelength (Angstrom): the radiation's, else the data's"""
-        if self.radiation is None:
-            return float(self.data.wavelength)
-        return float(self.radiation.wavelengths()[0])
-
-    def _emission_lines(self, two_theta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Each wavelength's offset from, and share of, the peaks at two_theta
-        (see Radiation.emission_lines)"""
-        if self.radiation is None:
-            return np.zeros((1, len(two_theta))), np.ones((1, len(two_theta)))
-        return self.radiation.emission_lines(two_theta)
-
     def _peak_inputs(
         self, profile: Profile, phase: PhaseProfile
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray]]:
         """x and the phase's peak centres for its IRF, one row per wavelength
-        (see Radiation.emission_lines), each wavelength's share of every peak,
+        of the data's radiation (see Radiation.emission_lines), each
+        wavelength's share of every peak,
         and the sample broadening: the peak shape depends on the true angle,
         without the zero offset"""
         zero_offset = float(self.zero_offset)
@@ -384,7 +350,7 @@ class PatternRefinement(Model[ScatteringData]):
             broadening["gaussian"] = phase.gaussian_broadening
         if phase.lorentzian_broadening is not None:
             broadening["lorentzian"] = phase.lorentzian_broadening
-        offsets, shares = self._emission_lines(phase.bragg_two_theta)
+        offsets, shares = self.data.radiation.emission_lines(phase.bragg_two_theta)
         centres = phase.peak_positions - zero_offset + offsets
         return profile.x - zero_offset, centres, shares, broadening
 
@@ -405,11 +371,8 @@ class PatternRefinement(Model[ScatteringData]):
     def _build_profile(self) -> Profile:
         """Every phase's reflections at their Bragg angles (plus the zero
         offset), before any corrections; and the background"""
-        zero_offset, wavelength = float(self.zero_offset), self.wavelength
-        phases = [
-            phase.phase_profile(self.data, zero_offset, wavelength)
-            for phase in self.phases
-        ]
+        zero_offset = float(self.zero_offset)
+        phases = [phase.phase_profile(self.data, zero_offset) for phase in self.phases]
         if len(phases) == 0:
             raise ValueError("The refinement has no phases")
 
@@ -421,7 +384,7 @@ class PatternRefinement(Model[ScatteringData]):
             x=x,
             background=background,
             phases=phases,
-            wavelength=wavelength,
+            wavelength=self.data.wavelength,
         )
 
     def _calculate(self) -> Profile:

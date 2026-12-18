@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
+from xrpd_toolbox.core import Parameter, ParameterArray
 from xrpd_toolbox.fit_engine.atom import Atom, Atoms
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
 from xrpd_toolbox.fit_engine.crystal_structure import Structure
@@ -19,6 +19,8 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     Microstructure,
     SystematicShifts,
 )
+from xrpd_toolbox.fit_engine.radiation import SynchrotronXray
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 from xrpd_toolbox.utils.cif_reader import read_b_iso
 
 CIF_DIR = Path(__file__).parent.parent / "cifs"
@@ -192,8 +194,7 @@ def rietveld(*corrections) -> PatternRefinement:
         x=x,
         y=y,
         x_unit="tth",
-        wavelength=Parameter(0.8),
-        radiation_type="xray",
+        radiation=SynchrotronXray.from_wavelength(0.8),
     )
     return PatternRefinement(
         data=data,
@@ -259,8 +260,7 @@ def hexagonal(*corrections) -> PatternRefinement:
         title="test",
         x=x,
         y=100 + 0 * x,
-        wavelength=Parameter(0.8),
-        radiation_type="xray",
+        radiation=SynchrotronXray.from_wavelength(0.8),
     )
     model = PatternRefinement(
         data=data,

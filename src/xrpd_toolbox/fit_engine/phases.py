@@ -21,7 +21,7 @@ import numpy as np
 from pydantic import Field, GetCoreSchemaHandler, PrivateAttr
 from pydantic_core import core_schema
 
-from xrpd_toolbox.core import Parameter, ParameterArray, ScatteringData
+from xrpd_toolbox.core import Parameter, ParameterArray
 from xrpd_toolbox.fit_engine.cell_geometry import (
     reciprocal_lattice_matrix,
     unit_cell_volume,
@@ -43,6 +43,7 @@ from xrpd_toolbox.fit_engine.lattice import (
 from xrpd_toolbox.fit_engine.profile import PhaseProfile
 from xrpd_toolbox.fit_engine.profile_corrections import ProfileCorrectionType
 from xrpd_toolbox.fit_engine.reflections import laue_canonical
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 from xrpd_toolbox.utils.unit_conversion import q_space_to_theta
 
 
@@ -58,11 +59,10 @@ class Phase(Component):
     name: str | None = None
     corrections: list[ProfileCorrectionType] = Field(default_factory=list)
 
-    def phase_profile(
-        self, data: ScatteringData, zero_offset: float, wavelength: float
-    ) -> PhaseProfile:
-        """The reflections at their Bragg angles (at wavelength, Angstrom)
-        plus zero_offset, with their intensities before any corrections"""
+    def phase_profile(self, data: ScatteringData, zero_offset: float) -> PhaseProfile:
+        """The reflections at their Bragg angles (at the data's main
+        wavelength) plus zero_offset, with their intensities before any
+        corrections"""
         raise NotImplementedError
 
     def to_cif(self, cif_filepath: str | Path | None = None) -> str:
@@ -105,11 +105,9 @@ class RietveldPhase(Phase):
         A phase's weight is proportional to scale * zmv."""
         return self.structure.cell_mass * self.structure.volume
 
-    def phase_profile(
-        self, data: ScatteringData, zero_offset: float, wavelength: float
-    ) -> PhaseProfile:
+    def phase_profile(self, data: ScatteringData, zero_offset: float) -> PhaseProfile:
         reflections = self.structure.calculate_reflections(
-            wavelength, radiation=data.radiation_type
+            data.wavelength, radiation=data.radiation.kind
         )
         return PhaseProfile(
             name=self.name,
@@ -296,10 +294,10 @@ class HklPhase(Phase):
         inputs = (self.lattice.cell(), rotations, translations, float(wavelength))
         return reuse_if_unchanged(self._peak_cache, inputs, lambda: hkl_peaks(*inputs))
 
-    def index(self, data: ScatteringData, wavelength: float) -> None:
-        """Fix the peaks: those within INDEX_MARGIN of the data at wavelength
-        (Angstrom), each starting at intensity 1 and set to refine"""
-        peaks = self.all_peaks(wavelength)
+    def index(self, data: ScatteringData) -> None:
+        """Fix the peaks: those within INDEX_MARGIN of the data, each starting
+        at intensity 1 and set to refine"""
+        peaks = self.all_peaks(data.wavelength)
         low = float(np.min(data.x)) - INDEX_MARGIN
         high = float(np.max(data.x)) + INDEX_MARGIN
         self.peaks = [
@@ -317,14 +315,12 @@ class HklPhase(Phase):
             a, b, c, *(float(np.radians(angle)) for angle in (alpha, beta, gamma))
         )
 
-    def phase_profile(
-        self, data: ScatteringData, zero_offset: float, wavelength: float
-    ) -> PhaseProfile:
+    def phase_profile(self, data: ScatteringData, zero_offset: float) -> PhaseProfile:
         if self.intensities is None:
-            self.index(data, wavelength)
+            self.index(data)
         assert self.intensities is not None
 
-        peaks = self.all_peaks(wavelength)
+        peaks = self.all_peaks(data.wavelength)
         missing = [name for name in self.peaks if name not in peaks.names]
         if missing:
             raise ValueError(

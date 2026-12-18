@@ -31,8 +31,16 @@ from typing import Any
 import numpy as np
 from pydantic import Field, field_validator
 
-from xrpd_toolbox.core import DataType, Parameter, ScatteringData, XRPDBaseModel
-from xrpd_toolbox.fit_engine.radiation import K_ALPHA_WAVELENGTHS, Anode, LabXray
+from xrpd_toolbox.core import DataType, Parameter, XRPDBaseModel
+from xrpd_toolbox.fit_engine.radiation import (
+    K_ALPHA_WAVELENGTHS,
+    Anode,
+    EmissionLine,
+    LabXray,
+    RadiationType,
+    SynchrotronXray,
+)
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 # how close (Angstrom) a wavelength must be to a tube's line to be that line:
 # contributors give them to 3 - 7 decimals (eg. Cu Ka1 1.5405, 1.54056)
@@ -237,18 +245,21 @@ class OpxrdPattern(XRPDBaseModel):
         xray = self.label.xray_info
         return "lab-xray" if xray is not None and xray.is_laboratory else "xray"
 
-    def radiation(self) -> LabXray | None:
-        """The tube (Ka1 and Ka2), if the wavelengths are a Ka pair"""
-        xray = self.label.xray_info
-        if xray is None or xray.anode is None:
-            return None
-        return LabXray.from_anode(xray.anode)
-
-    def to_scattering_data(self, title: str = "opXRD pattern") -> ScatteringData:
-        """The pattern in 2theta, at XrayInfo.wavelength, sorted by 2theta"""
+    def radiation(self) -> RadiationType:
+        """The tube (Ka1 and Ka2) if the wavelengths are a Ka pair; a tube's
+        single line if laboratory; else a synchrotron beam at XrayInfo.wavelength"""
         xray = self.label.xray_info
         if xray is None or xray.wavelength is None:
             raise ValueError("The pattern has no wavelength")
+        if xray.anode is not None:
+            return LabXray.from_anode(xray.anode)
+        if xray.is_laboratory:
+            line = EmissionLine(wavelength=Parameter(xray.wavelength, refine=False))
+            return LabXray(lines=[line])
+        return SynchrotronXray.from_wavelength(xray.wavelength)
+
+    def to_scattering_data(self, title: str = "opXRD pattern") -> ScatteringData:
+        """The pattern in 2theta, measured with radiation(), sorted by 2theta"""
         two_theta = np.asarray(self.two_theta_values, dtype=float)
         order = np.argsort(two_theta)
         return ScatteringData(
@@ -256,6 +267,5 @@ class OpxrdPattern(XRPDBaseModel):
             x=two_theta[order],
             y=np.asarray(self.intensities, dtype=float)[order],
             x_unit="tth",
-            radiation_type=self.radiation_type,
-            wavelength=Parameter(value=xray.wavelength, refine=False),
+            radiation=self.radiation(),
         )

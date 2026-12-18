@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from xrpd_toolbox.core import Parameter, ScatteringData
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.background import ConstantBackground
 from xrpd_toolbox.fit_engine.lattice import (
     CubicLattice,
@@ -18,13 +18,17 @@ from xrpd_toolbox.fit_engine.lattice import (
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.phases import INDEX_MARGIN, HklPhase, Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile_corrections import Polarisation
+from xrpd_toolbox.fit_engine.radiation import SynchrotronXray
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 X = np.linspace(10, 80, 3501)
 
 
 def data(y: np.ndarray) -> ScatteringData:
-    return ScatteringData(title="t", x=X, y=y, wavelength=Parameter(0.8, refine=False))
+    return ScatteringData(
+        title="t", x=X, y=y, radiation=SynchrotronXray.from_wavelength(0.8)
+    )
 
 
 def rietveld_pattern(*cifs: str) -> PatternRefinement:
