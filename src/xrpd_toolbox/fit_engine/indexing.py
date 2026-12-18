@@ -1175,48 +1175,13 @@ def index_pattern(
     )
 
 
-if __name__ == "__main__":
-    from pathlib import Path
-
-    from xrpd_toolbox.fit_engine.background import ChebyshevBackground
-    from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
-    from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
-    from xrpd_toolbox.fit_engine.phases import HklPhase, Phases
-    from xrpd_toolbox.fit_engine.profile_corrections import (
-        Microstructure,
-        SystematicShifts,
-    )
-    from xrpd_toolbox.fit_engine.radiation import K_ALPHA_WAVELENGTHS
-
-    REPO = Path(__file__).resolve().parents[3]
-
-    # a laboratory Cu Kα pattern of gadolinium formate, of unknown cell
-    data = ScatteringData.from_xye(
-        REPO / "tests" / "data" / "cw_xrd" / "GdFm.xy",
-        x_unit="tth",
-        radiation_type="lab-xray",
-        wavelength=K_ALPHA_WAVELENGTHS["Cu"][0],
-    )
+def index_and_refine(data: ScatteringData):
 
     result = index_pattern(data)
     result.display()
 
-    # plot the result: a short Le Bail fit from the indexed cell (the cell,
-    # zero offset and displacement start where indexing left them) shows how
-    # well the cell and space group account for every peak
+    microstructure = Microstructure()
 
-    # the peaks of this hexagonal cell are anisotropically broadened: hk0
-    # sharp, l != 0 broad (crystallites shorter along c than across it). One
-    # width against angle can't fit both, which shows most at low angle
-    # (where the peaks are hk0 and h0l), so the phase has a crystallite size
-    # along and across c
-    size_along_c = Parameter(value=100, bounds=[1, np.inf])
-    microstructure = Microstructure(
-        size=Parameter(value=100, bounds=[1, np.inf]),
-        size_along_axis=size_along_c,
-        axis=(0, 0, 1),
-        strain=Parameter(value=0, refine=False, bounds=[0, np.inf]),
-    )
     phase = HklPhase.from_cell(
         result.spacegroup, *result.cell, corrections=[microstructure]
     )
@@ -1248,15 +1213,42 @@ if __name__ == "__main__":
         (phase.intensities, model.background, irf.w),
         (phase.lattice, model.zero_offset),
         (irf.u, irf.x, irf.y),
-        (microstructure.size, size_along_c),
+        (microstructure.size, microstructure.strain),
         # then the low-angle asymmetry from axial divergence
-        (irf.p1, irf.p2),
+        (irf.x, irf.y),
     ):
         model.refine_parameters(*parameters)
         model.refine_model(verbose=False, plot=False, max_nfev=20)
         print(f"\nLe Bail Rwp: {model.rwp:.2f}%")
-        print(
-            f"crystallite size: {float(size_along_c):.0f} nm along c, "
-            f"{float(microstructure.size):.0f} nm across it"
-        )
+        print(f"{float(microstructure.size):.0f} nm across it")
     model.plot()
+
+    return model
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+
+    from xrpd_toolbox.fit_engine.background import ChebyshevBackground
+    from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
+    from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ
+    from xrpd_toolbox.fit_engine.phases import HklPhase, Phases
+    from xrpd_toolbox.fit_engine.profile_corrections import (
+        Microstructure,
+        SystematicShifts,
+    )
+    from xrpd_toolbox.fit_engine.radiation import K_ALPHA_WAVELENGTHS
+
+    REPO = Path(__file__).resolve().parents[3]
+
+    # a laboratory Cu Kα pattern of gadolinium formate, of unknown cell
+    data = ScatteringData.from_xye(
+        REPO / "tests" / "data" / "cw_xrd" / "GdFm.xy",
+        x_unit="tth",
+        radiation_type="lab-xray",
+        wavelength=K_ALPHA_WAVELENGTHS["Cu"][0],
+    )
+
+    model = index_and_refine(data=data)
+
+    # print(model.phases[0].lattice)

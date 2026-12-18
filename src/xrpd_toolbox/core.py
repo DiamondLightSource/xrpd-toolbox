@@ -882,6 +882,11 @@ class Parameter(_Arithmetic):
         return self.value >= _as_float(other)
 
 
+def to_parameter(value: float | Parameter, refine: bool = True) -> Parameter:
+    """value as a Parameter"""
+    return Parameter(value=float(value), refine=refine, bounds=[0, np.inf])
+
+
 def _column(values: Any, n: int, fill: float) -> np.ndarray:
     """A float array of length n; None (or missing) entries become fill"""
     if values is None:

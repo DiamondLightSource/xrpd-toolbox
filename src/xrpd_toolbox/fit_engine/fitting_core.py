@@ -397,10 +397,9 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
 
     data: ModelDataVar
 
-    # BLAS threads (numpy/scipy linear algebra) for refinements, eg.
-    # model.threads = 8. None chooses from the number of refined parameters
-    # (see auto_threads): few threads for few parameters, where more are
-    # slower. A setting of this session, not saved
+    # BLAS threads (numpy/scipy linear algebra) for refinements,
+    # less threads is faster for <20 parameters, and
+    # more threads are needed for lots of parameters
     threads: int | None = Field(default=None, ge=1, exclude=True)
 
     def model_post_init(self, __context: Any):

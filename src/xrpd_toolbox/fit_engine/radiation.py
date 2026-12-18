@@ -18,7 +18,7 @@ from typing import Any, ClassVar, Literal, TypeAlias
 import numpy as np
 from pydantic import Field
 
-from xrpd_toolbox.core import Parameter
+from xrpd_toolbox.core import Parameter, to_parameter
 from xrpd_toolbox.fit_engine.fitting_core import (
     Component,
     RefinementBaseModel,
@@ -51,13 +51,6 @@ K_ALPHA_WAVELENGTHS: dict[str, tuple[float, float]] = {
 }
 
 KA2_KA1_RATIO = 0.5
-
-
-def _fixed(value: float | Parameter) -> Parameter:
-    """value as a Parameter that is not refined (a Parameter is kept)"""
-    if isinstance(value, Parameter):
-        return value
-    return Parameter(value=float(value), refine=False, bounds=[0, np.inf])
 
 
 def monochromator_polarisation(monochromator_two_theta: float) -> float:
@@ -147,7 +140,7 @@ class SynchrotronXray(Radiation):
         cls, energy: float, unit: Literal["keV", "eV"] = "keV", **kwargs: Any
     ) -> "SynchrotronXray":
         wavelength = beam_energy_to_wavelength(energy, unit=unit)
-        return cls(wavelength=_fixed(wavelength), **kwargs)
+        return cls(wavelength=to_parameter(wavelength, refine=False), **kwargs)
 
     def wavelengths(self) -> np.ndarray:
         return np.array([float(self.wavelength)])
@@ -189,13 +182,18 @@ class LabXray(Radiation):
                 f"Unknown anode {anode!r}: one of {list(K_ALPHA_WAVELENGTHS)}"
             )
         ka1_wavelength, ka2_wavelength = K_ALPHA_WAVELENGTHS[anode]
-        lines = [EmissionLine(name=f"{anode} Ka1", wavelength=_fixed(ka1_wavelength))]
+        lines = [
+            EmissionLine(
+                name=f"{anode} Ka1",
+                wavelength=to_parameter(ka1_wavelength, refine=False),
+            )
+        ]
         if ka2:
             lines.append(
                 EmissionLine(
                     name=f"{anode} Ka2",
-                    wavelength=_fixed(ka2_wavelength),
-                    relative_intensity=_fixed(ka2_ratio),
+                    wavelength=to_parameter(ka2_wavelength, refine=False),
+                    relative_intensity=to_parameter(ka2_ratio, refine=False),
                 )
             )
         return cls(lines=lines, polarisation_fraction=polarisation_fraction)
