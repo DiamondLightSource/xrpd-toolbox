@@ -5,6 +5,7 @@ import pytest
 
 from xrpd_toolbox.fit_engine.examples import (
     le_bail_gdohco3,
+    le_bail_with_sample_holder,
     refine_gdohco3,
     refine_silicon,
 )
@@ -28,3 +29,10 @@ def test_gdohco3_le_bail_fits():
     """GdOHCO3 by Le Bail: GoF 1.44 (Rwp 1.77%) when written"""
     model = le_bail_gdohco3()
     assert model.goof < 1.5
+
+
+def test_le_bail_with_its_sample_holder_fits():
+    """TbOHCO3 and its aluminium holder, two Le Bail phases: Rwp 5.59% when
+    written (15.5% without the aluminium)"""
+    model = le_bail_with_sample_holder()
+    assert model.rwp < 6.0

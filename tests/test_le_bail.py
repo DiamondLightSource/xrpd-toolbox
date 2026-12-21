@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy import sparse
 
 from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.background import ConstantBackground
@@ -15,7 +16,12 @@ from xrpd_toolbox.fit_engine.lattice import (
     LatticeParameter,
     OrthorhombicLattice,
 )
-from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
+from xrpd_toolbox.fit_engine.pattern_refinement import (
+    PatternRefinement,
+    le_bail_extraction,
+    overlapping_peaks,
+)
+from xrpd_toolbox.fit_engine.peak_shape_functions import Cagloti
 from xrpd_toolbox.fit_engine.phases import INDEX_MARGIN, HklPhase, Phases, RietveldPhase
 from xrpd_toolbox.fit_engine.profile_corrections import Polarisation
 from xrpd_toolbox.fit_engine.radiation import SynchrotronXray
@@ -239,3 +245,59 @@ def test_copy_model_leaves_the_model_as_it_is():
     assert refined is not model
     np.testing.assert_array_equal(phase.intensities.value, before)
     assert refined.phase_as(0, HklPhase).lattice.cell() != phase.lattice.cell()
+
+
+def extraction(centres, true, start, **kwargs) -> np.ndarray:
+    """le_bail_extraction of Gaussian peaks at centres (fwhm 0.1) from their
+    noiseless pattern at intensities true, on a background of 100, each point
+    weighted as for Poisson counts"""
+    irf = Cagloti(u=Parameter(0), w=Parameter(0.01))
+    shapes = sparse.csc_array(
+        np.column_stack(
+            [irf.calculate_profile(X, np.array([c]), np.ones(1)) for c in centres]
+        )
+    )
+    background = np.full_like(X, 100.0)
+    observed = background + shapes @ np.asarray(true, dtype=float)
+    return le_bail_extraction(
+        shapes,
+        np.asarray(start, dtype=float),
+        observed,
+        background,
+        weights=1 / observed,
+        tolerance=1e-9,
+        **kwargs,
+    )
+
+
+def test_le_bail_extraction_finds_the_intensities():
+    centres = np.array([30.0, 30.15, 50.0])
+    found = extraction(centres, [100, 50, 10], [1, 1, 1], max_iterations=10_000)
+    np.testing.assert_allclose(found, [100, 50, 10], rtol=1e-4)
+
+
+def test_a_peak_driven_down_grows_back_quickly():
+    """No intensity goes below MIN_INTENSITY_FRACTION of the strongest, so a
+    peak extracted to ~0 (eg. while it was out of place) soon recovers"""
+    found = extraction(np.array([30.0, 40.0]), [100, 50], [100, 1e-12])
+    np.testing.assert_allclose(found, [100, 50], rtol=1e-6)
+
+
+def test_peaks_the_data_cannot_tell_apart_keep_their_ratio():
+    """0.001 degrees apart, the data can't share their intensity: grouped
+    (see overlapping_peaks), they keep the ratio they started with"""
+    centres = np.array([30.0, 30.001, 40.0])
+    groups = overlapping_peaks(centres, np.full(3, 0.1))
+    assert list(groups) == [0, 0, 1]
+    found = extraction(centres, [60, 40, 50], [1, 3, 1], groups=groups)
+    assert found[1] / found[0] == pytest.approx(3)
+    # their total within what 0.0005 degrees between their centroids allows
+    np.testing.assert_allclose(found, [25, 75, 50], rtol=1e-4)
+
+
+def test_overlapping_peaks_are_grouped_in_any_order():
+    positions = np.array([50.0, 30.0, 30.005, 40.0, 30.009])
+    fwhm = np.array([0.1, 0.1, 0.1, 0.1, 0.05])
+    groups = overlapping_peaks(positions, fwhm)
+    assert groups[1] == groups[2] == groups[4]
+    assert len({groups[0], groups[1], groups[3]}) == 3

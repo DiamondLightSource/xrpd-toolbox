@@ -90,6 +90,15 @@ def laue_canonical(hkl: np.ndarray, rotations: np.ndarray) -> np.ndarray:
     return equiv[np.arange(len(equiv)), order[:, -1]]
 
 
+def equivalent_reflections(hkl: np.ndarray, rotations: np.ndarray) -> np.ndarray:
+    """Every reflection equivalent to hkl by the rotations or Friedel's law,
+    each once, shape (m, 3): the reflections of hkl's peak (see
+    laue_canonical). An allowed reflection's equivalents are all allowed, and
+    all have the same |Q|"""
+    equivalents = np.rint(np.einsum("j,rji->ri", hkl, rotations)).astype(int)
+    return np.unique(np.concatenate([equivalents, -equivalents]), axis=0)
+
+
 ####### calculate peak positions
 def allowed_reflections_simple(hkl: np.ndarray, centering: str):
     """for a given array of hkl value it returns a mask of
@@ -156,13 +165,12 @@ def generate_h_k_l(hkl_max: np.ndarray) -> np.ndarray:
 def hkl_bounds(
     reciprocal_lattice_matrix: np.ndarray, q_max: float
 ) -> tuple[int, int, int]:
-    """max |h|, |k|, |l| needed to reach q_max"""
-    norms = np.linalg.norm(reciprocal_lattice_matrix, axis=0)
-
-    hmax = int(np.ceil(q_max / norms[0]))
-    kmax = int(np.ceil(q_max / norms[1]))
-    lmax = int(np.ceil(q_max / norms[2]))
-
+    """max |h|, |k|, |l| needed to reach q_max: |h| <= |a| q_max / 2 pi, as
+    h = a . q / 2 pi, with a the real space axis (and so for k and l). The
+    rows of reciprocal_lattice_matrix are a*, b*, c* (q = hkl @ it), so the
+    real axes are 2 pi times the columns of its inverse"""
+    lengths = np.linalg.norm(np.linalg.inv(reciprocal_lattice_matrix), axis=0)
+    hmax, kmax, lmax = (int(np.ceil(q_max * length)) for length in lengths)
     return hmax, kmax, lmax
 
 

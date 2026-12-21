@@ -1,6 +1,7 @@
 """Worked examples, on the data and cifs in the repository (also run as
 tests, see tests/test_examples.py): Rietveld refinements of silicon and of
-GdOHCO3, and a Le Bail fit of GdOHCO3, each step by step."""
+GdOHCO3, and Le Bail fits of GdOHCO3, of a Ka1 + Ka2 pattern and of TbOHCO3
+on its aluminium sample holder, each step by step."""
 
 from pathlib import Path
 
@@ -8,7 +9,7 @@ import numpy as np
 
 from xrpd_toolbox.core import Parameter, ParameterArray
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
-from xrpd_toolbox.fit_engine.indexing import index_and_refine
+from xrpd_toolbox.fit_engine.indexing import index_and_refine, index_pattern
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import TCHZ, FCJPseudoVoigt
 from xrpd_toolbox.fit_engine.phases import HklPhase, Phases, RietveldPhase
@@ -255,8 +256,8 @@ def le_bail_ka_doublet() -> PatternRefinement:
     """A laboratory Cu pattern (opXRD HKUST/HKUST-B/pattern_460) indexed and
     Le Bail fitted at both Ka1 and Ka2 (see LabXray): every reflection gives
     a peak at each, Ka2 at half Ka1's intensity, and then that intensity is
-    refined too. When written: Rwp 7.70% (7.71% with
-    Ka2's intensity refined, to 0.499), against 47.2% with Ka1 alone"""
+    refined too. When written: Rwp 7.37% (7.36% with
+    Ka2's intensity refined, to 0.506), against 42.2% with Ka1 alone"""
     pattern = OpxrdPattern.load(
         REPO / "tests" / "data" / "opxrd" / "HKUST-B" / "pattern_460.json"
     )
@@ -272,10 +273,79 @@ def le_bail_ka_doublet() -> PatternRefinement:
     return model
 
 
+def le_bail_with_sample_holder() -> PatternRefinement:
+    """TbOHCO3 (laboratory Cu Ka1) on an aluminium sample holder: indexed,
+    then Le Bail fitted with the aluminium as a second Le Bail phase. Its
+    peaks are the strongest in the pattern, and textured (111 at 425k counts,
+    against 12k for TbOHCO3's strongest), so it has intensities and peak
+    widths of its own. Without it, index_and_refine reaches only Rwp 15.5%.
+
+    The zero offset stays at 0, with which every aluminium peak fits. Indexing
+    TbOHCO3 alone gives +0.14 degrees instead: below 90 degrees, its cell and
+    the zero offset move its peaks almost alike. What differs is the height of
+    the powder's surface, below the holder's: TbOHCO3 has a displacement of
+    its own (sycos, a correction of that phase only).
+    When written: Rwp 5.59%, against 7.14% before the peak asymmetry"""
+    data = ScatteringData.from_xye(
+        REPO / "tests" / "data" / "cw_xrd" / "TbOHCO3.xy",
+        x_unit="tth",
+        radiation=LabXray.from_anode("Cu", ka2=False),
+    )
+    indexed = index_pattern(data)  # TbOHCO3: the aluminium peaks are left over
+
+    tb_microstructure, al_microstructure = Microstructure(), Microstructure()
+    height = SystematicShifts()  # the powder's surface against the holder's
+    tbohco3 = HklPhase.from_cell(
+        indexed.spacegroup,
+        *indexed.cell,
+        name="TbOHCO3",
+        corrections=[tb_microstructure, height],
+    )
+    aluminium = HklPhase.from_cell(
+        "Fm-3m", 4.0495, name="Al", corrections=[al_microstructure]
+    )
+    irf = TCHZ()
+    model = PatternRefinement(
+        data=data,
+        background=ChebyshevBackground.estimate(data.x, data.y, degree=12),
+        phases=Phases([tbohco3, aluminium]),
+        irf=irf,
+        corrections=[],  # each phase's own, and the intensities absorb the rest
+    )
+
+    def step(*parameters) -> None:
+        """Refine these too (with everything from the earlier steps)"""
+        model.refine_parameters(*parameters)
+        model.refine_model(verbose=False, plot=False, max_nfev=20)
+        print(f"{len(model.free_parameters())} free, Rwp {model.rwp:.2f}%")
+
+    model.refine_none()
+    assert tbohco3.intensities is not None and aluminium.intensities is not None
+
+    step(tbohco3.intensities, aluminium.intensities, model.background, irf.w)
+    step(tbohco3.lattice, aluminium.lattice, height.sycos)
+    step(irf.u, irf.x, irf.y)
+    step(
+        tb_microstructure.size,
+        tb_microstructure.strain,
+        al_microstructure.size,
+        al_microstructure.strain,
+    )
+    step(irf.p1, irf.p2)
+
+    print(f"Al a = {float(aluminium.lattice.cell()[0]):.4f} A")
+    return model
+
+
 if __name__ == "__main__":
     OUTPUTS = REPO.parent / "outputs"
+    model = le_bail_with_sample_holder()
+    model.plot()
+    # le_bail_ka_doublet()
 
-    le_bail_ka_doublet()
+    # model = le_bail_with_sample_holder()  # TbOHCO3 + its aluminium holder
+    # model.save(OUTPUTS / "TbOHCO3_lebail.toml")
+    # model.plot()
 
     # model = refine_silicon()
     # OUTPUTS.mkdir(exist_ok=True)

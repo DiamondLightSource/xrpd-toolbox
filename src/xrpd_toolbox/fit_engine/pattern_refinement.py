@@ -24,6 +24,7 @@ from xrpd_toolbox.fit_engine.fit_statistics import (
     calculate_reduced_chi_squared,
     calculate_rp,
     calculate_rwp,
+    calculate_weights,
 )
 from xrpd_toolbox.fit_engine.fitting_core import Model
 from xrpd_toolbox.fit_engine.peak_shape_functions import (
@@ -58,10 +59,97 @@ def _as_type(component: Any, expected: type[ComponentT], name: str) -> Component
     return component
 
 
-# Le Bail extraction (see PatternRefinement._extract_intensities): iterated
-# until no intensity changes by more than this fraction, at most this often
-LE_BAIL_TOLERANCE = 1e-6
+# Le Bail extraction (see le_bail_extraction): iterated until no point of the
+# pattern changes by more than this fraction of its standard error, at most
+# this often
+LE_BAIL_TOLERANCE = 1e-4
 LE_BAIL_ITERATIONS = 200
+# an extracted intensity is never less than this fraction of the strongest:
+# it could never grow back from 0, and only slowly from much less
+MIN_INTENSITY_FRACTION = 1e-6
+# peaks closer than this fraction of their width are one peak to the data
+# (see overlapping_peaks)
+OVERLAP_FRACTION = 0.1
+
+
+def overlapping_peaks(
+    positions: np.ndarray, fwhm: np.ndarray, fraction: float = OVERLAP_FRACTION
+) -> np.ndarray:
+    """A group label for each peak: a peak closer than fraction of its FWHM
+    to the next is in its group. The data can't tell such peaks apart, so
+    their share of the intensity is not determined (eg. GdOHCO3's 202 and 211,
+    0.001 degrees apart): see le_bail_extraction"""
+    order = np.argsort(positions)
+    widths = np.asarray(fwhm)[order]
+    gaps = np.diff(np.asarray(positions)[order]) >= fraction * np.minimum(
+        widths[1:], widths[:-1]
+    )
+    labels = np.empty(len(order), dtype=int)
+    labels[order] = np.concatenate([[0], np.cumsum(gaps)])
+    return labels
+
+
+def le_bail_extraction(
+    shapes: sparse.csc_array,
+    intensities: np.ndarray,
+    observed: np.ndarray,
+    others: np.ndarray,
+    weights: np.ndarray,
+    tolerance: np.ndarray | float,
+    update: np.ndarray | None = None,
+    groups: np.ndarray | None = None,
+    max_iterations: int = LE_BAIL_ITERATIONS,
+) -> np.ndarray:
+    """The intensities of the peaks (the columns of shapes, at unit
+    intensity) that share the observed pattern, less the rest of the
+    calculated pattern (others: the background and any other phase), in
+    proportion to their calculated profiles: Le Bail's partition (Le Bail et
+    al. 1988), each point weighted as in the least squares (eg. 1 / sigma^2,
+    see calculate_weights),
+
+        I_k <- I_k * sum_i(shape_k(x_i) * weight_i * (observed_i - others_i))
+                     / sum_i(shape_k(x_i) * weight_i * peaks_i)
+
+    with peaks = shapes @ I. Its fixed point is the least-squares
+    intensities, so alternated with a least-squares refinement the two
+    minimise the same chi-squared. Le Bail's formula weights each point by
+    1 / peaks_i instead (the Richardson-Lucy iteration), which minimises
+    another measure, and the alternation drifts (eg. TbOHCO3's Lorentzian
+    width grew, and its background fell, with every refinement).
+
+    Peaks of one group (see overlapping_peaks) are updated as one, keeping
+    their ratio: the data can't tell them apart, and the iteration would only
+    creep towards one of them. Iterated until no point of the calculated
+    pattern changes by more than tolerance (eg. a fraction of its standard
+    error), at most max_iterations times. Only the peaks where update (by
+    default all) change, and none to less than MIN_INTENSITY_FRACTION of the
+    strongest."""
+    intensities = np.asarray(intensities, dtype=float)
+    n_peaks = len(intensities)
+    update = np.ones(n_peaks, dtype=bool) if update is None else update
+    groups = np.arange(n_peaks) if groups is None else groups
+    floor = MIN_INTENSITY_FRACTION * max(float(np.max(intensities)), 1e-300)
+    observed_peaks = shapes.T @ (weights * (observed - others))
+
+    def step(i: np.ndarray, peaks: np.ndarray) -> np.ndarray:
+        # each group's observed / calculated, weighted by its peaks' profiles
+        found = np.bincount(groups, i * observed_peaks)[groups]
+        expected = np.bincount(groups, i * (shapes.T @ (weights * peaks)))[groups]
+        share = np.ones_like(i)
+        np.divide(found, expected, out=share, where=update & (expected > 0))
+        return np.maximum(i * share, floor)
+
+    i = np.maximum(intensities, floor)
+    peaks = shapes @ i
+    for _ in range(max_iterations):
+        new = step(i, peaks)
+        new_peaks = shapes @ new
+        converged = np.all(np.abs(new_peaks - peaks) <= tolerance)
+        i, peaks = new, new_peaks
+        if converged:
+            break
+    return i
+
 
 # the largest starting h_l / s_l of refine_axial_heights
 START_MAX_H_L_RATIO = 0.5
@@ -214,19 +302,16 @@ class PatternRefinement(Model[ScatteringData]):
         phases: list[HklPhase] | None = None,
         every_peak: bool = False,
     ) -> None:
-        """Share the observed intensity above the background between the
-        peaks of each HklPhase of phases (by default those of method
-        "le_bail"), in proportion to their calculated profiles (Le Bail et
-        al. 1988), the peaks set to refine only unless every_peak:
-
-            I_k <- I_k * sum_i(profile_k(x_i) * (y_obs - bkg) / (y_calc - bkg))
-                         / sum_i(profile_k(x_i))
-
-        until no intensity changes by more than LE_BAIL_TOLERANCE (at most
-        LE_BAIL_ITERATIONS times), with everything else fixed. y_calc
-        includes every phase, so a peak overlapping another phase's gets only
-        what that doesn't explain. The intensities, and the profile, are
-        updated."""
+        """Share the observed intensity between the peaks of each HklPhase of
+        phases (by default those of method "le_bail"), in proportion to their
+        calculated profiles, weighted as the refinement's least squares (see
+        le_bail_extraction, calculate_weights; peaks the data can't tell
+        apart, of any phase, keep their ratio), the peaks set to refine only
+        unless every_peak, until no point of the pattern changes by more than
+        LE_BAIL_TOLERANCE of its standard error, with everything else fixed.
+        The rest of the pattern includes the background and every other
+        phase, so a peak overlapping another phase's gets only what that
+        doesn't explain. The intensities, and the profile, are updated."""
         if phases is None:
             phases = [
                 p
@@ -239,47 +324,39 @@ class PatternRefinement(Model[ScatteringData]):
             return
 
         shapes = [self._peak_shapes(profile, pp) for _, pp in extracted]
-        updated = [
-            np.ones(len(pp.peak_intensities), dtype=bool)
-            if every_peak or phase.intensities is None
-            else np.array(phase.intensities.refine, dtype=bool)
-            for phase, pp in extracted
-        ]
-        intensities = [
-            np.array(pp.peak_intensities, dtype=float) for _, pp in extracted
-        ]
-        shares = [np.ones_like(i) for i in intensities]
+        update = np.concatenate(
+            [
+                np.ones(len(pp.peak_intensities), dtype=bool)
+                if every_peak or phase.intensities is None
+                else np.array(phase.intensities.refine, dtype=bool)
+                for phase, pp in extracted
+            ]
+        )
+        start = np.concatenate([pp.peak_intensities for _, pp in extracted])
         others = profile.intensity - sum(pp.pattern_intensity for _, pp in extracted)
-        background = profile.background
-        above_background = np.asarray(self.data.y, dtype=float) - background
+        weights = calculate_weights(y_obs=self.data.y, y_obs_error=self.data.e)
+        groups = overlapping_peaks(
+            np.concatenate([pp.peak_positions for _, pp in extracted]),
+            # set with the patterns (see _calculate_peaks)
+            np.concatenate([np.asarray(pp.peak_fwhm, float) for _, pp in extracted]),
+        )
+        found = le_bail_extraction(
+            sparse.csc_array(sparse.hstack(shapes)),
+            start,
+            np.asarray(self.data.y, dtype=float),
+            others,
+            weights,
+            LE_BAIL_TOLERANCE / np.sqrt(weights),
+            update,
+            groups,
+        )
 
-        for _ in range(LE_BAIL_ITERATIONS):
-            peaks = (
-                others
-                - background
-                + sum(s @ i for s, i in zip(shapes, intensities, strict=True))
-            )
-            fitted = peaks > 1e-12 * max(float(peaks.max()), 1e-300)
-            ratio = np.where(fitted, above_background / np.where(fitted, peaks, 1), 0)
-            change = 0.0
-            for s, i, total, update in zip(
-                shapes, intensities, shares, updated, strict=True
-            ):
-                weight = s.T @ fitted.astype(float)
-                share = np.ones_like(i)
-                np.divide(s.T @ ratio, weight, out=share, where=update & (weight > 0))
-                # never quite 0: it could never grow back
-                new = np.maximum(i * share, 1e-12)
-                change = max(change, float(np.max(np.abs(new - i) / new, initial=0)))
-                total *= new / i
-                i[:] = new
-            if change < LE_BAIL_TOLERANCE:
-                break
-
-        for (phase, pp), s, i, total in zip(
-            extracted, shapes, intensities, shares, strict=True
+        ends = np.cumsum([len(pp.peak_intensities) for _, pp in extracted])[:-1]
+        for (phase, pp), s, i, i0 in zip(
+            extracted, shapes, np.split(found, ends), np.split(start, ends), strict=True
         ):
             assert phase.intensities is not None
+            total = i / np.maximum(i0, 1e-300)
             phase.intensities.value[:] = phase.intensities.value * total
             pp.peak_intensities = i
             pp.structure_factors = pp.structure_factors * np.sqrt(total)
