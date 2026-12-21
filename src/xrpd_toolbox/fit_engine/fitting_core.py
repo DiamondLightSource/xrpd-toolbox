@@ -791,7 +791,7 @@ def _refine(
         )
         rp = calculate_rp(y_calc=y_calc, y_obs=model.data.y)
 
-        print(f"Reduced chi-squared: {reduced_chi_squared}")
+        print(f"Reduced chi-squared: {reduced_chi_squared:.3f}")
         print(f"Rwp: {100 * rwp:.3f}%")
         print(f"Rp: {100 * rp:.3f}%")
         print(f"Rexp: {100 * rexp:.3f}%")
