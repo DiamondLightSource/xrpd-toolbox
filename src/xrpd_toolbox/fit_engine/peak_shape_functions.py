@@ -1,10 +1,10 @@
-import math
 from abc import abstractmethod
 from collections.abc import Callable
 from typing import Annotated, ClassVar, Literal
 
 import numpy as np
 from numba import njit
+from scipy import special
 
 from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
@@ -88,7 +88,9 @@ def tchz_fwhm(
 
 class IRF(Component):
     """An instrument resolution function: the peak shape and width against
-    angle. Subclass it for your own (see Component)."""
+    angle. Subclass it for your own (see Component): calculate_peak_widths,
+    and calculate_profile, usually a unit-area shape function given to
+    sum_windowed_peaks (see Cagloti)."""
 
     type_field: ClassVar[str] = "irf_type"
 
@@ -115,27 +117,29 @@ class IRF(Component):
 # intensity, whatever its width or shape
 
 
-def gaussian_shape(dx: np.ndarray, fwhm: float) -> np.ndarray:
+def gaussian_shape(dx: np.ndarray, fwhm: np.ndarray | float) -> np.ndarray:
     """Gaussian of unit area"""
     sigma = fwhm / (2 * np.sqrt(2 * np.log(2)))
     return np.exp(-(dx**2) / (2 * sigma**2)) / (sigma * np.sqrt(2 * np.pi))
 
 
-def lorentzian_shape(dx: np.ndarray, fwhm: float) -> np.ndarray:
+def lorentzian_shape(dx: np.ndarray, fwhm: np.ndarray | float) -> np.ndarray:
     """Lorentzian of unit area"""
     gamma = fwhm / 2.0
     return gamma / (np.pi * (dx**2 + gamma**2))
 
 
-def pseudo_voigt_shape(dx: np.ndarray, fwhm: float, eta: float) -> np.ndarray:
+def pseudo_voigt_shape(
+    dx: np.ndarray, fwhm: np.ndarray | float, eta: np.ndarray | float
+) -> np.ndarray:
     """Pseudo-Voigt of unit area: eta * Lorentzian + (1 - eta) * Gaussian"""
     return eta * lorentzian_shape(dx, fwhm) + (1 - eta) * gaussian_shape(dx, fwhm)
 
 
 def berar_baldinozzi_asymmetry(
     dx: np.ndarray,
-    fwhm: float,
-    two_theta: float,
+    fwhm: np.ndarray | float,
+    two_theta: np.ndarray | float,
     p1: float,
     p2: float,
     p3: float,
@@ -169,23 +173,23 @@ def sum_windowed_peaks(
     peak_intensities: np.ndarray,
     fwhm: np.ndarray,
     wdt: float,
-    shape: Callable[[np.ndarray, int], np.ndarray],
+    shape: Callable[..., np.ndarray],
+    *shape_parameters: np.ndarray,
 ) -> np.ndarray:
-    """Sum peaks, each calculated only within wdt * fwhm of its centre.
+    """Sum peaks, each calculated only within wdt * fwhm of its centre (x
+    sorted), all at once.
 
-    shape(dx, i) gives the unit-area shape of peak i at dx = x - centre."""
-    y = np.zeros_like(x, dtype=float)
+    shape(dx, *parameters) gives the unit-area shape at dx = x - centre, with
+    each of shape_parameters (one value per peak, eg. fwhm) for that peak."""
+    start = np.searchsorted(x, peak_centres - wdt * fwhm)
+    end = np.searchsorted(x, peak_centres + wdt * fwhm, side="right")
+    # every (point, peak) pair: i the peak, j the point (start[i] to end[i])
+    counts = np.maximum(end - start, 0)
+    i = np.repeat(np.arange(len(peak_centres)), counts)
+    j = np.arange(len(i)) - np.repeat(np.cumsum(counts) - counts - start, counts)
 
-    for i, centre in enumerate(peak_centres):
-        start = np.searchsorted(x, centre - wdt * fwhm[i])
-        end = np.searchsorted(x, centre + wdt * fwhm[i], side="right")
-
-        if end <= start:
-            continue
-
-        y[start:end] += peak_intensities[i] * shape(x[start:end] - centre, i)
-
-    return y
+    peaks = shape(x[j] - peak_centres[i], *(p[i] for p in shape_parameters))
+    return np.bincount(j, peak_intensities[i] * peaks, minlength=len(x))
 
 
 class Cagloti(IRF):
@@ -211,12 +215,7 @@ class Cagloti(IRF):
     ) -> np.ndarray:
         fwhm = self.calculate_peak_widths(peak_centres)
         return sum_windowed_peaks(
-            x,
-            peak_centres,
-            peak_intensities,
-            fwhm,
-            float(self.wdt),
-            lambda dx, i: gaussian_shape(dx, fwhm[i]),
+            x, peak_centres, peak_intensities, fwhm, self.wdt, gaussian_shape, fwhm
         )
 
 
@@ -250,12 +249,7 @@ class ExtendedCaglioti(IRF):
     ) -> np.ndarray:
         fwhm = self.calculate_peak_widths(peak_centres)
         return sum_windowed_peaks(
-            x,
-            peak_centres,
-            peak_intensities,
-            fwhm,
-            float(self.wdt),
-            lambda dx, i: gaussian_shape(dx, fwhm[i]),
+            x, peak_centres, peak_intensities, fwhm, self.wdt, gaussian_shape, fwhm
         )
 
 
@@ -337,29 +331,37 @@ class TCHZ(ThompsonCoxHastingsWidths):
         """broadening: gaussian and/or lorentzian sample broadening, passed on
         to calculate_peak_widths"""
         fwhm, eta = self.calculate_peak_widths(peak_centres, **broadening)
-        p1, p2, p3, p4 = (float(p) for p in (self.p1, self.p2, self.p3, self.p4))
-        symmetric = p1 == p2 == p3 == p4 == 0
-
-        def shape(dx: np.ndarray, i: int) -> np.ndarray:
-            peak = pseudo_voigt_shape(dx, fwhm[i], eta[i])
-            if symmetric:
-                return peak
-            return peak * berar_baldinozzi_asymmetry(
-                dx, fwhm[i], peak_centres[i], p1, p2, p3, p4
-            )
-
         return sum_windowed_peaks(
-            x, peak_centres, peak_intensities, fwhm, float(self.wdt), shape
+            x,
+            peak_centres,
+            peak_intensities,
+            fwhm,
+            self.wdt,
+            self.calculate_shape,
+            fwhm,
+            eta,
+            peak_centres,
         )
 
+    def calculate_shape(
+        self, dx: np.ndarray, fwhm: np.ndarray, eta: np.ndarray, two_theta: np.ndarray
+    ) -> np.ndarray:
+        """The unit-area shape of a peak at two_theta, at dx from it"""
+        p1, p2, p3, p4 = (float(p) for p in (self.p1, self.p2, self.p3, self.p4))
+        peak = pseudo_voigt_shape(dx, fwhm, eta)
+        if p1 == p2 == p3 == p4 == 0:  # symmetric
+            return peak
+        return peak * berar_baldinozzi_asymmetry(dx, fwhm, two_theta, p1, p2, p3, p4)
 
-# Gauss-Legendre nodes and weights for n = 0..FCJ_MAX_POINTS points:
-# row n holds the n-point rule (padded with zeros), for the numba kernels
+
+# the number of points of the FCJ quadrature (see fcj_axial_divergence)
 FCJ_MIN_POINTS = 8
 FCJ_MAX_POINTS = 64
 
 
 def _gauss_legendre_table(max_points: int) -> tuple[np.ndarray, np.ndarray]:
+    """Row n: the nodes and weights of the n-point Gauss-Legendre rule, padded
+    with zeros to max_points"""
     nodes = np.zeros((max_points + 1, max_points))
     weights = np.zeros((max_points + 1, max_points))
     for n in range(1, max_points + 1):
@@ -370,82 +372,14 @@ def _gauss_legendre_table(max_points: int) -> tuple[np.ndarray, np.ndarray]:
 _GL_NODES, _GL_WEIGHTS = _gauss_legendre_table(FCJ_MAX_POINTS)
 
 
-@njit(cache=True)
-def _fcj_quadrature(
-    two_theta: float,
-    fwhm: float,
-    s_l: float,
-    h_l: float,
-    gl_nodes: np.ndarray,
-    gl_weights: np.ndarray,
-    offsets: np.ndarray,
-    weights: np.ndarray,
-) -> int:
-    """Fill offsets[:n] and weights[:n] (see fcj_axial_divergence); returns n"""
-    # above 90 degrees the asymmetry mirrors to the high-angle side
-    if two_theta > 90.0:
-        effective_two_theta = 180.0 - two_theta
-        side = 1.0
-    else:
-        effective_two_theta = two_theta
-        side = -1.0
-
-    cos_2theta = math.cos(math.radians(effective_two_theta))
-    cos_two_phi_min = min(cos_2theta * math.sqrt(1.0 + (h_l + s_l) ** 2), 1.0)
-    max_offset = effective_two_theta - math.degrees(math.acos(cos_two_phi_min))
-
-    if s_l + h_l <= 0.0 or max_offset < 1e-3 * fwhm:
-        offsets[0] = 0.0
-        weights[0] = 1.0
-        return 1
-
-    # enough points to sample the spread finely compared with the peak width
-    n = int(
-        min(
-            max(math.ceil(4.0 * max_offset / fwhm) + 4.0, FCJ_MIN_POINTS),
-            FCJ_MAX_POINTS,
-        )
-    )
-
-    root = math.sqrt(max_offset)
-    smaller = min(s_l, h_l)
-    inflection = abs(h_l - s_l)
-    total = 0.0
-
-    for k in range(n):
-        u = root * (gl_nodes[n, k] + 1.0) / 2.0
-        du = root / 2.0 * gl_weights[n, k]
-        offset = u * u
-        cos_2phi = math.cos(math.radians(effective_two_theta - offset))
-
-        # h: the height (over L) on the detector that scatters at 2phi
-        h = math.sqrt(max(cos_2phi * cos_2phi / (cos_2theta * cos_2theta) - 1.0, 0.0))
-
-        # FCJ eq. 7, divided by min(H, S): 2 near the Bragg angle, falling to 0
-        # at 2phi_min. With S or H = 0 the first region is empty
-        if h > inflection:
-            weight = (h_l + s_l - h) / smaller if smaller > 0.0 else 0.0
-        else:
-            weight = 2.0
-        weight = max(weight, 0.0) / (h * cos_2phi)
-
-        offsets[k] = side * offset
-        weights[k] = weight * 2.0 * u * du  # d(offset) = 2u du
-        total += weights[k]
-
-    for k in range(n):
-        weights[k] /= total
-
-    return n
-
-
 def fcj_axial_divergence(
-    two_theta: float, fwhm: float, s_l: float, h_l: float
+    two_theta: np.ndarray | float, fwhm: np.ndarray | float, s_l: float, h_l: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """Axial divergence of Finger, Cox & Jephcoat (J. Appl. Cryst. 27, 892
-    (1994)) as a quadrature: a symmetric peak at two_theta becomes
-    sum_k weights[k] * peak(x - offsets[k]) (offsets in degrees, weights
-    summing to 1, so the area is unchanged).
+    (1994)) as a quadrature: a symmetric peak at two_theta[i] becomes
+    sum_k weights[i, k] * peak(x - offsets[i, k]) (offsets in degrees,
+    weights summing to 1, so the area is unchanged; shape (peaks,
+    FCJ_MAX_POINTS), the points a peak doesn't need with weight 0).
 
     s_l and h_l are the sample and detector half-heights over the
     diffractometer radius. Below 90 degrees 2theta intensity is spread to
@@ -455,84 +389,38 @@ def fcj_axial_divergence(
     The FCJ weight has an integrable 1 / sqrt singularity at the Bragg angle;
     integrating over u, with offset = u^2, removes it, so Gauss-Legendre
     quadrature in u converges quickly."""
-    offsets = np.empty(FCJ_MAX_POINTS)
-    weights = np.empty(FCJ_MAX_POINTS)
-    n = _fcj_quadrature(
-        float(two_theta),
-        float(fwhm),
-        float(s_l),
-        float(h_l),
-        _GL_NODES,
-        _GL_WEIGHTS,
-        offsets,
-        weights,
-    )
-    return offsets[:n].copy(), weights[:n].copy()
+    two_theta = np.atleast_1d(np.asarray(two_theta, dtype=float))
+    fwhm = np.atleast_1d(np.asarray(fwhm, dtype=float))
+    # above 90 degrees the asymmetry mirrors to the high-angle side
+    angle = np.minimum(two_theta, 180.0 - two_theta)[:, None]
+    side = np.where(two_theta > 90.0, 1.0, -1.0)[:, None]
 
+    cos_2theta = np.cos(np.radians(angle))
+    cos_two_phi_min = np.minimum(cos_2theta * np.sqrt(1.0 + (h_l + s_l) ** 2), 1.0)
+    max_offset = angle - np.degrees(np.arccos(cos_two_phi_min))
+    symmetric = (s_l + h_l <= 0.0) | (max_offset < 1e-3 * fwhm[:, None])
 
-@njit(cache=True)
-def _fcj_pseudo_voigt_profile(
-    x: np.ndarray,
-    peak_centres: np.ndarray,
-    peak_intensities: np.ndarray,
-    fwhm: np.ndarray,
-    eta: np.ndarray,
-    s_l: float,
-    h_l: float,
-    wdt: float,
-    gl_nodes: np.ndarray,
-    gl_weights: np.ndarray,
-) -> np.ndarray:
-    """Sum of pseudo-Voigt peaks, each convolved with its FCJ quadrature and
-    calculated within wdt * fwhm of the spread (x must be sorted)"""
-    y = np.zeros(x.shape[0])
-    offsets = np.empty(FCJ_MAX_POINTS)
-    weights = np.empty(FCJ_MAX_POINTS)
-    gaussian_sigma_per_fwhm = 1.0 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
+    # enough points to sample the spread finely compared with the peak width
+    n = np.ceil(4.0 * max_offset[:, 0] / fwhm) + 4
+    n = np.where(symmetric[:, 0], 1, np.clip(n, FCJ_MIN_POINTS, FCJ_MAX_POINTS))
+    n = n.astype(int)
+    u = np.sqrt(max_offset) * (_GL_NODES[n] + 1.0) / 2.0
+    offsets = u**2
+    cos_2phi = np.cos(np.radians(angle - offsets))
 
-    for i in range(peak_centres.shape[0]):
-        centre = peak_centres[i]
-        width = fwhm[i]
-        n = _fcj_quadrature(
-            centre, width, s_l, h_l, gl_nodes, gl_weights, offsets, weights
-        )
+    # h: the height (over L) on the detector that scatters at 2phi
+    h = np.sqrt(np.maximum((cos_2phi / cos_2theta) ** 2 - 1.0, 0.0))
+    # FCJ eq. 7, divided by min(H, S): 2 near the Bragg angle, falling to 0 at
+    # 2phi_min. With S or H = 0 the first region is empty
+    smaller = min(s_l, h_l)
+    tail = (h_l + s_l - h) / smaller if smaller > 0.0 else np.zeros_like(h)
+    weights = np.maximum(np.where(h > abs(h_l - s_l), tail, 2.0), 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):  # only where symmetric
+        weights = weights / (h * cos_2phi) * u * _GL_WEIGHTS[n]  # d(offset) = 2u du
 
-        lowest = offsets[0]
-        highest = offsets[0]
-        for k in range(1, n):
-            lowest = min(lowest, offsets[k])
-            highest = max(highest, offsets[k])
-
-        start = np.searchsorted(x, centre + lowest - wdt * width)
-        end = np.searchsorted(x, centre + highest + wdt * width, side="right")
-        if end <= start:
-            continue
-
-        # unit-area pseudo-Voigt: eta * Lorentzian + (1 - eta) * Gaussian
-        lorentzian_fraction = eta[i]
-        gamma = width / 2.0
-        lorentzian_scale = lorentzian_fraction * gamma / math.pi
-        sigma = width * gaussian_sigma_per_fwhm
-        gaussian_scale = (1.0 - lorentzian_fraction) / (
-            sigma * math.sqrt(2.0 * math.pi)
-        )
-        inverse_two_sigma_squared = 1.0 / (2.0 * sigma * sigma)
-        gamma_squared = gamma * gamma
-        intensity = peak_intensities[i]
-
-        for j in range(start, end):
-            dx = x[j] - centre
-            total = 0.0
-            for k in range(n):
-                d = dx - offsets[k]
-                d_squared = d * d
-                total += weights[k] * (
-                    lorentzian_scale / (d_squared + gamma_squared)
-                    + gaussian_scale * math.exp(-d_squared * inverse_two_sigma_squared)
-                )
-            y[j] += intensity * total
-
-    return y
+    weights = np.where(symmetric, _GL_WEIGHTS[n] / 2.0, weights)  # [1, 0, ...]
+    offsets = np.where(symmetric | (weights == 0), 0.0, side * offsets)
+    return offsets, weights / weights.sum(axis=1, keepdims=True)
 
 
 class FCJPseudoVoigt(ThompsonCoxHastingsWidths):
@@ -563,18 +451,20 @@ class FCJPseudoVoigt(ThompsonCoxHastingsWidths):
         """broadening: gaussian and/or lorentzian sample broadening, passed on
         to calculate_peak_widths"""
         fwhm, eta = self.calculate_peak_widths(peak_centres, **broadening)
-
-        return _fcj_pseudo_voigt_profile(
-            np.ascontiguousarray(x, dtype=float),
-            np.ascontiguousarray(peak_centres, dtype=float),
-            np.ascontiguousarray(peak_intensities, dtype=float),
-            np.ascontiguousarray(fwhm, dtype=float),
-            np.ascontiguousarray(eta, dtype=float),
-            float(self.s_l),
-            float(self.h_l),
-            float(self.wdt),
-            _GL_NODES,
-            _GL_WEIGHTS,
+        offsets, weights = fcj_axial_divergence(
+            peak_centres, fwhm, float(self.s_l), float(self.h_l)
+        )
+        # each peak spread over its quadrature points: a pseudo-Voigt at each
+        peak, k = np.nonzero(weights)
+        return sum_windowed_peaks(
+            x,
+            peak_centres[peak] + offsets[peak, k],
+            peak_intensities[peak] * weights[peak, k],
+            fwhm[peak],
+            self.wdt,
+            pseudo_voigt_shape,
+            fwhm[peak],
+            eta[peak],
         )
 
 
@@ -582,11 +472,14 @@ class FCJPseudoVoigt(ThompsonCoxHastingsWidths):
 MIN_PEARSON_EXPONENT = 0.6
 
 
-def pearson_vii_shape(dx: np.ndarray, fwhm: float, m: float) -> np.ndarray:
+def pearson_vii_shape(
+    dx: np.ndarray, fwhm: np.ndarray | float, m: np.ndarray | float
+) -> np.ndarray:
     """Pearson VII of unit area: m = 1 is a Lorentzian, m -> inf a Gaussian"""
     gamma = fwhm / (2 * np.sqrt(2 ** (1.0 / m) - 1))
     # integral of (1 + (dx/gamma)^2)^-m is gamma sqrt(pi) Gamma(m - 1/2) / Gamma(m)
-    area = gamma * np.sqrt(np.pi) * np.exp(math.lgamma(m - 0.5) - math.lgamma(m))
+    log_ratio = special.gammaln(m - 0.5) - special.gammaln(m)
+    area = gamma * np.sqrt(np.pi) * np.exp(log_ratio)
     return (1.0 + (dx / gamma) ** 2) ** (-m) / area
 
 
@@ -635,8 +528,10 @@ class ModifiedPearsonVII(IRF):
             peak_centres,
             peak_intensities,
             fwhm,
-            float(self.wdt),
-            lambda dx, i: pearson_vii_shape(dx, fwhm[i], m[i]),
+            self.wdt,
+            pearson_vii_shape,
+            fwhm,
+            m,
         )
 
 
