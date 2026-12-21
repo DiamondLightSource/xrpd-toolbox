@@ -11,6 +11,7 @@ from xrpd_toolbox.core import (
     SerialisableNDArray,
 )
 from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
+from xrpd_toolbox.utils.caching import array_cache, read_only
 
 
 def point_to_point_noise(y: np.ndarray) -> float:
@@ -132,6 +133,14 @@ class LinearBackground(Background):
         return cls(slope=Parameter(value=slope), intercept=Parameter(value=intercept))
 
 
+@array_cache(maxsize=4)
+def chebyshev_polynomials(x: np.ndarray, degree: int) -> np.ndarray:
+    """T_0 ... T_degree at each x, shape (x, degree + 1). Cached (see
+    array_cache): during a refinement x and the degree stay the same, only
+    the coefficients change"""
+    return read_only(np.polynomial.chebyshev.chebvander(x, degree))
+
+
 class ChebyshevBackground(Background):
     """This describes a Chebyshev polynomial background - GSAS style
 
@@ -155,9 +164,10 @@ class ChebyshevBackground(Background):
         return 2.0 * (x - self.x_min) / (self.x_max - self.x_min) - 1.0
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
-        return np.polynomial.chebyshev.chebval(
-            self._scale_x(x), np.asarray(self.coefficients, dtype=float)
-        )
+        scaled = self._scale_x(np.asarray(x, dtype=float))
+        degree = len(self.coefficients) - 1
+        polynomials = chebyshev_polynomials(scaled, degree)
+        return polynomials @ np.asarray(self.coefficients, dtype=float)
 
     def add_coefficient(self, new_value: int | float = 0, refine: bool = True):
         self.coefficients.append(new_value, refine=refine)

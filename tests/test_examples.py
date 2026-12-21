@@ -32,7 +32,7 @@ def test_gdohco3_le_bail_fits():
 
 
 def test_le_bail_with_its_sample_holder_fits():
-    """TbOHCO3 and its aluminium holder, two Le Bail phases: Rwp 5.59% when
+    """TbOHCO3 and its aluminium holder, two Le Bail phases: Rwp 5.78% when
     written (15.5% without the aluminium)"""
     model = le_bail_with_sample_holder()
     assert model.rwp < 6.0

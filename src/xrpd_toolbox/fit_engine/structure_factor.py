@@ -108,28 +108,30 @@ def calculate_structure_factor(
     elements: np.ndarray,
     q: np.ndarray,
 ) -> np.ndarray:
-    phase = 2j * np.pi * (hkl @ positions.T)  # (n_hkl, n_atoms)
-
+    """F(hkl) of the atoms (see sum_structure_factor)"""
     s = q_space_to_s(q)
-    ff = calculate_form_factor(elements, s)  # (n_hkl, n_atoms)
-    dw = calculate_debye_waller_factor(b_iso, s, hkl)  # (n_hkl, n_atoms)
-
-    f_hkl = np.sum(
-        occupancy * ff * dw * np.exp(phase),
-        axis=1,
+    return sum_structure_factor(
+        hkl,
+        positions,
+        occupancy,
+        calculate_form_factor(elements, s),  # (n_hkl, n_atoms)
+        calculate_debye_waller_factor(b_iso, s, hkl),  # (n_hkl, n_atoms)
     )
 
-    ###this is an alternate way which may be faster for larger arrays
-    # f_hkl = np.einsum(
-    #     "a,ha,ha,ha->h",
-    #     occupancy,
-    #     ff,
-    #     dw,
-    #     np.exp(phase),
-    #     optimize=True,
-    # )
 
-    return f_hkl
+def sum_structure_factor(
+    hkl: np.ndarray,
+    positions: np.ndarray,
+    occupancy: np.ndarray,
+    form_factors: np.ndarray,
+    debye_waller: np.ndarray,
+) -> np.ndarray:
+    """F(hkl) = sum over atoms of occupancy * f * DW * exp(2 pi i hkl . r),
+    from each atom's form factor and Debye-Waller factor per reflection
+    (n_hkl, n_atoms): they only change with the elements, B and |Q|, so can
+    be kept while the atoms move"""
+    phase = 2j * np.pi * (hkl @ positions.T)  # (n_hkl, n_atoms)
+    return np.sum(occupancy * form_factors * debye_waller * np.exp(phase), axis=1)
 
 
 def plot_form_factors(elements: Sequence[str], q_space: np.ndarray | None = None):

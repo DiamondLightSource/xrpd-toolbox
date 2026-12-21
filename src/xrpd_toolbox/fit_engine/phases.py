@@ -14,11 +14,12 @@ Component).
 """
 
 from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, NamedTuple, TypeVar
 
 import numpy as np
-from pydantic import Field, GetCoreSchemaHandler, PrivateAttr
+from pydantic import Field, GetCoreSchemaHandler
 from pydantic_core import core_schema
 
 from xrpd_toolbox.core import Parameter, ParameterArray
@@ -30,7 +31,6 @@ from xrpd_toolbox.fit_engine.crystal_structure import (
     ITC_TABLES,
     Structure,
     cif_to_structure,
-    reuse_if_unchanged,
     sorted_reflections,
 )
 from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
@@ -47,6 +47,7 @@ from xrpd_toolbox.fit_engine.reflections import (
     laue_canonical,
 )
 from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
+from xrpd_toolbox.utils.caching import array_cache, read_only
 from xrpd_toolbox.utils.unit_conversion import q_space_to_theta
 
 
@@ -148,13 +149,14 @@ class HklPeaks(NamedTuple):
     volume: float
 
 
+@array_cache()
 def hkl_peaks(
     cell: tuple[float, ...],
     rotations: np.ndarray,
     translations: np.ndarray,
     wavelength: float,
 ) -> HklPeaks:
-    """The allowed peaks with |Q| <= 4 pi / wavelength"""
+    """The allowed peaks with |Q| <= 4 pi / wavelength (cached)"""
     a, b, c, alpha, beta, gamma = cell
     matrix = reciprocal_lattice_matrix(
         a, b, c, *(float(np.radians(angle)) for angle in (alpha, beta, gamma))
@@ -179,6 +181,20 @@ def hkl_peaks(
         hkl=[groups[i] for i in order],
         two_theta=np.degrees(2 * theta),
         volume=float(unit_cell_volume(*cell, degrees=True)),
+    )
+
+
+@lru_cache(maxsize=16)
+def indexed_reflections(
+    peaks: tuple[str, ...], spacegroup: str
+) -> tuple[np.ndarray, ...]:
+    """Every reflection of each peak, by its name (eg. "1 1 1"): its
+    equivalents in the space group, shape (multiplicity, 3) each, whatever
+    the cell (cached, read-only)"""
+    rotations, _ = ITC_TABLES[spacegroup].get_rotations_and_translations()
+    return tuple(
+        read_only(equivalent_reflections(np.array(name.split(), int), rotations))
+        for name in peaks
     )
 
 
@@ -222,9 +238,6 @@ class HklPhase(Phase):
     # corrections), in the same order
     peaks: list[str] = Field(default_factory=list)
     intensities: ParameterArray | None = None
-
-    _peak_cache: dict = PrivateAttr(default_factory=dict)
-    _reflection_cache: dict = PrivateAttr(default_factory=dict)
 
     @classmethod
     def from_cell(
@@ -295,25 +308,13 @@ class HklPhase(Phase):
         rotations, translations = ITC_TABLES[
             self.spacegroup
         ].get_rotations_and_translations()
-        inputs = (self.lattice.cell(), rotations, translations, float(wavelength))
-        return reuse_if_unchanged(self._peak_cache, inputs, lambda: hkl_peaks(*inputs))
+        cell = self.lattice.cell()
+        return hkl_peaks(cell, rotations, translations, float(wavelength))
 
-    def peak_reflections(self) -> list[np.ndarray]:
-        """Every reflection of each indexed peak (see peaks), shape
-        (multiplicity, 3): its name's equivalents, whatever the cell"""
-        rotations, _ = ITC_TABLES[self.spacegroup].get_rotations_and_translations()
-
-        def reflections() -> list[np.ndarray]:
-            groups = [
-                equivalent_reflections(np.array(name.split(), int), rotations)
-                for name in self.peaks
-            ]
-            for group in groups:  # shared between calls
-                group.setflags(write=False)
-            return groups
-
-        inputs = (tuple(self.peaks), self.spacegroup)
-        return reuse_if_unchanged(self._reflection_cache, inputs, reflections)
+    def peak_reflections(self) -> tuple[np.ndarray, ...]:
+        """Every reflection of each indexed peak (see peaks, and
+        indexed_reflections)"""
+        return indexed_reflections(tuple(self.peaks), self.spacegroup)
 
     def index(self, data: ScatteringData) -> None:
         """Fix the peaks: those within INDEX_MARGIN of the data, each starting
@@ -345,7 +346,7 @@ class HklPhase(Phase):
         # the peaks' positions at the current cell: the same names, so the same
         # reflections, as the cell changes
         matrix = self.reciprocal_lattice_matrix()
-        q = np.array([np.linalg.norm(h[0] @ matrix) for h in hkl])
+        q = np.linalg.norm(np.array([h[0] for h in hkl]) @ matrix, axis=1)
         with np.errstate(invalid="ignore"):
             two_theta = np.degrees(2 * q_space_to_theta(q, wavelength=data.wavelength))
         if np.any(np.isnan(two_theta)):
@@ -369,7 +370,7 @@ class HklPhase(Phase):
         )
         return PhaseProfile(
             name=self.name,
-            hkl=hkl,
+            hkl=list(hkl),
             bragg_two_theta=two_theta,
             structure_factors=structure_factors,
             multiplicities=multiplicities,

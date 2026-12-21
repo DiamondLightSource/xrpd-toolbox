@@ -82,13 +82,9 @@ def reciprocal_lattice_matrix(
     cz = np.sqrt(max(c**2 - cx**2 - cy**2, 0.0))
     c_vec = np.array([cx, cy, cz])
 
-    volume = np.dot(a_vec, np.cross(b_vec, c_vec))
-
-    a_star = 2 * np.pi * np.cross(b_vec, c_vec) / volume
-    b_star = 2 * np.pi * np.cross(c_vec, a_vec) / volume
-    c_star = 2 * np.pi * np.cross(a_vec, b_vec) / volume
-
-    return np.vstack([a_star, b_star, c_star])
+    # rows 2 pi a*, 2 pi b*, 2 pi c*: a* = b x c / V etc., ie. the inverse
+    # transpose of the real axes (as rows)
+    return 2 * np.pi * np.linalg.inv(np.array([a_vec, b_vec, c_vec])).T
 
 
 def q_vectors_from_hkl(

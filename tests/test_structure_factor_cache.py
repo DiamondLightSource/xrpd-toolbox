@@ -1,5 +1,5 @@
 """Reuse of the structure factors, reflection list and expanded atoms while
-their inputs are unchanged (crystal_structure.reuse_if_unchanged)"""
+their inputs are unchanged (utils.caching.array_cache)"""
 
 from pathlib import Path
 
@@ -19,10 +19,39 @@ from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 CIF_DIR = Path(__file__).resolve().parents[1] / "cifs"
 
 
+# each cached step of Structure.calculate_reflections
+CACHED = [
+    "reflection_geometry",
+    "expand_asymmetric_unit",
+    "form_factors",
+    "debye_waller_factors",
+    "structure_factors",
+]
+
+
+@pytest.fixture(autouse=True)
+def empty_caches():
+    for name in CACHED:
+        getattr(crystal_structure, name).cache_clear()
+
+
+def calculations(action) -> dict[str, int]:
+    """How many times action calculates each cached step (its cache misses)"""
+
+    def misses() -> dict[str, int]:
+        return {n: getattr(crystal_structure, n).cache_info().misses for n in CACHED}
+
+    before = misses()
+    action()
+    return {name: count - before[name] for name, count in misses().items()}
+
+
 @pytest.fixture
 def no_reuse(monkeypatch):
-    """Recalculate the structure factors every time"""
-    monkeypatch.setattr(crystal_structure, "_same_inputs", lambda *_: False)
+    """Recalculate every step every time"""
+    for name in CACHED:
+        function = getattr(crystal_structure, name)
+        monkeypatch.setattr(crystal_structure, name, function.__wrapped__)
 
 
 def silicon() -> Structure:
@@ -38,13 +67,15 @@ def assert_same_reflections(a, b):
 def test_structure_factors_are_reused_when_only_the_wavelength_changes():
     structure = silicon()
     structure.calculate_reflections(wavelength=0.8)
-    first = structure._structure_factor_cache["result"]
 
     # a finite-difference step in the wavelength: the same reflections, so F
     # is unchanged, though the peak positions move
+    calculated = calculations(
+        lambda: structure.calculate_reflections(wavelength=0.8 * (1 + 1e-8))
+    )
+    assert calculated["reflection_geometry"] == 1
+    assert calculated["structure_factors"] == 0
     reflections = structure.calculate_reflections(wavelength=0.8 * (1 + 1e-8))
-    assert structure._structure_factor_cache["result"] is first
-    assert not first.flags.writeable
 
     fresh = silicon().calculate_reflections(wavelength=0.8 * (1 + 1e-8))
     assert_same_reflections(reflections, fresh)
@@ -54,10 +85,10 @@ def test_a_large_wavelength_change_recalculates():
     # which reflections are in range changes, so F must be recalculated
     structure = silicon()
     structure.calculate_reflections(wavelength=0.8)
-    first = structure._structure_factor_cache["result"]
 
+    calculated = calculations(lambda: structure.calculate_reflections(0.9))
+    assert calculated["structure_factors"] == 1
     reflections = structure.calculate_reflections(wavelength=0.9)
-    assert structure._structure_factor_cache["result"] is not first
     assert_same_reflections(reflections, silicon().calculate_reflections(0.9))
 
 
@@ -138,28 +169,32 @@ def test_a_refinement_is_identical_with_and_without_reuse(request):
 
 
 # the reflection list (positions, hkl, merging into peaks) and the expanded
-# atoms are reused in the same way, see reuse_if_unchanged
+# atoms are reused in the same way
 
 
 def test_reflections_are_reused_until_the_wavelength_or_lattice_changes():
     structure = silicon()
     structure.calculate_reflections(wavelength=0.8)
-    geometry = structure._reflection_cache["result"]
+
+    def change_b_iso():
+        structure.atoms[0].b_iso.value = 1.2
+
+    def calculations_after(change) -> dict[str, int]:
+        return calculations(
+            lambda: (change(), structure.calculate_reflections(wavelength=0.8))
+        )
 
     # an atom change leaves the reflection list alone, but not the atoms
-    atoms = structure._atom_cache["result"]
-    structure.atoms[0].b_iso.value = 1.2
-    structure.calculate_reflections(wavelength=0.8)
-    assert structure._reflection_cache["result"] is geometry
-    assert structure._atom_cache["result"] is not atoms
+    calculated = calculations_after(change_b_iso)
+    assert calculated["reflection_geometry"] == 0
+    assert calculated["expand_asymmetric_unit"] == 1
 
-    # any change in the wavelength or the lattice rebuilds it
-    structure.calculate_reflections(wavelength=0.8 * (1 + 1e-12))
-    assert structure._reflection_cache["result"] is not geometry
-    geometry = structure._reflection_cache["result"]
-    set_lattice(structure)
-    structure.calculate_reflections(wavelength=0.8 * (1 + 1e-12))
-    assert structure._reflection_cache["result"] is not geometry
+    # a change in the lattice rebuilds it; and changing it back reuses the
+    # first one
+    a = float(structure.lattice.a)  # type: ignore[arg-type]
+    assert calculations_after(lambda: set_lattice(structure))["reflection_geometry"]
+    reset = calculations_after(lambda: setattr(structure.lattice.a, "value", a))
+    assert reset["reflection_geometry"] == 0
 
 
 def test_shared_results_cannot_be_changed_by_a_caller():
@@ -210,9 +245,7 @@ def low_symmetry_structures() -> dict[str, Structure]:
 
 @pytest.mark.parametrize("name", ["P21/c", "P63/mmc"])
 @pytest.mark.parametrize("multiplicity_method", [False, True])
-def test_reused_reflections_equal_recalculated_ones(
-    name, multiplicity_method, monkeypatch
-):
+def test_reused_reflections_equal_recalculated_ones(name, multiplicity_method, request):
     def calculate(structure: Structure):
         results = []
         for wavelength in (0.8, 0.8, 1.2, 1.2):
@@ -230,7 +263,7 @@ def test_reused_reflections_equal_recalculated_ones(
         return results
 
     reused = calculate(low_symmetry_structures()[name])
-    monkeypatch.setattr(crystal_structure, "_same_inputs", lambda *_: False)
+    request.getfixturevalue("no_reuse")
     recalculated = calculate(low_symmetry_structures()[name])
 
     for a, b in zip(reused, recalculated, strict=True):
@@ -238,3 +271,21 @@ def test_reused_reflections_equal_recalculated_ones(
         assert np.array_equal(a.intensities, b.intensities)
         assert np.array_equal(a.multiplicities, b.multiplicities)
         assert all(np.array_equal(p, q) for p, q in zip(a.hkl, b.hkl, strict=True))
+
+
+def test_changing_the_atoms_reuses_the_form_factors_and_debye_waller_factors():
+    """They only change with the elements, B and |Q|: an occupancy (or an
+    atom's position) changes F, but not them"""
+    structure = silicon()
+    structure.calculate_reflections(wavelength=0.8)
+
+    structure.atoms[0].occupancy.value = 0.9
+    calculated = calculations(lambda: structure.calculate_reflections(0.8))
+    assert calculated["form_factors"] == 0
+    assert calculated["debye_waller_factors"] == 0
+    assert calculated["structure_factors"] == 1
+    reflections = structure.calculate_reflections(wavelength=0.8)
+
+    fresh = silicon()
+    fresh.atoms[0].occupancy.value = 0.9
+    assert_same_reflections(reflections, fresh.calculate_reflections(wavelength=0.8))

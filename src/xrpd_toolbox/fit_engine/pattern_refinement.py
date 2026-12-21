@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import numpy as np
-from pydantic import Field, PrivateAttr, computed_field
+from pydantic import Field, computed_field
 from scipy import sparse
 
 from xrpd_toolbox.core import Parameter, ParameterArray
@@ -17,7 +17,6 @@ from xrpd_toolbox.fit_engine.background import (
     BackgroundType,
     ConstantBackground,
 )
-from xrpd_toolbox.fit_engine.crystal_structure import reuse_if_unchanged
 from xrpd_toolbox.fit_engine.fit_statistics import (
     calculate_chi_squared,
     calculate_expected_r_factor,
@@ -46,6 +45,7 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     ProfileCorrectionType,
 )
 from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
+from xrpd_toolbox.utils.caching import array_cache, read_only
 
 CorrectionT = TypeVar("CorrectionT", bound=ProfileCorrection)
 IRFT = TypeVar("IRFT", bound=IRF)
@@ -153,6 +153,42 @@ def le_bail_extraction(
     return i
 
 
+@array_cache(maxsize=8)
+def peak_matrix(
+    irf: IRF,
+    x: np.ndarray,
+    centres: np.ndarray,
+    shares: np.ndarray,
+    gaussian: np.ndarray | None,
+    lorentzian: np.ndarray | None,
+) -> tuple[sparse.csc_array, np.ndarray]:
+    """A phase's peaks at unit intensity, as the columns of a sparse (x, peak)
+    matrix: its pattern is matrix @ intensities. And the peak widths, at the
+    main wavelength.
+
+    centres has one row per wavelength, each wavelength's peaks added in by
+    its shares; gaussian and lorentzian are sample broadening (or None).
+    Cached (see array_cache): reused while the IRF and the peaks' positions
+    and broadening are unchanged, eg. while the Jacobian moves the
+    background, a scale or anything else that only changes intensities"""
+    lines, n_peaks = centres.shape
+    broadening = {
+        name: b
+        for name, b in (("gaussian", gaussian), ("lorentzian", lorentzian))
+        if b is not None
+    }
+    every_line = irf.calculate_peaks(
+        x,
+        centres.ravel(),
+        **{name: np.tile(b, lines) for name, b in broadening.items()},
+    )
+    peak = np.tile(np.arange(n_peaks), lines)
+    matrix = combine_peaks(every_line, peak, shares.ravel(), n_peaks)
+    widths = irf.calculate_peak_widths(centres[0], **broadening)
+    fwhm = read_only(np.asarray(widths[0] if isinstance(widths, tuple) else widths))
+    return matrix, fwhm
+
+
 # the largest starting h_l / s_l of refine_axial_heights
 START_MAX_H_L_RATIO = 0.5
 
@@ -194,8 +230,6 @@ class PatternRefinement(Model[ScatteringData]):
     profile: Profile | None = Field(
         default=None, repr=False
     )  # the calculated pattern, updated each time calculate_profile is run
-
-    _peak_cache: dict = PrivateAttr(default_factory=dict)
 
     def model_post_init(self, __context: Any):
         super().model_post_init(__context)
@@ -418,36 +452,10 @@ class PatternRefinement(Model[ScatteringData]):
     def _peak_matrix(
         self, profile: Profile, k: int
     ) -> tuple[sparse.csc_array, np.ndarray]:
-        """Phase k's peaks at unit intensity (at every wavelength, each by its
-        share), as the columns of a sparse (x, peak) matrix: its pattern is
-        matrix @ intensities. And the peak widths, at the main wavelength.
-
-        The last ones are reused while the IRF and the peaks' positions and
-        broadening are unchanged: eg. while the Jacobian moves the background,
-        a scale or anything else that only changes intensities"""
+        """Phase k's peaks and their widths (see peak_matrix)"""
         x, centres, shares, broadening = self._peak_inputs(profile, profile.phases[k])
-        lines, n_peaks = centres.shape
-        inputs: list = [type(self.irf), self.irf.model_dump_json(), x, centres, shares]
-        for name in sorted(broadening):
-            inputs += [name, broadening[name]]
-
-        def calculate() -> tuple[sparse.csc_array, np.ndarray]:
-            # each peak at every wavelength (one row of centres each), added
-            # into one by the wavelengths' shares
-            every_line = self.irf.calculate_peaks(
-                x,
-                centres.ravel(),
-                **{name: np.tile(b, lines) for name, b in broadening.items()},
-            )
-            peak = np.tile(np.arange(n_peaks), lines)
-            matrix = combine_peaks(every_line, peak, shares.ravel(), n_peaks)
-            widths = self.irf.calculate_peak_widths(centres[0], **broadening)
-            fwhm = np.asarray(widths[0] if isinstance(widths, tuple) else widths)
-            fwhm.setflags(write=False)  # shared between calls
-            return matrix, fwhm
-
-        cache = self._peak_cache.setdefault(k, {})
-        return reuse_if_unchanged(cache, tuple(inputs), calculate)
+        gaussian, lorentzian = broadening.get("gaussian"), broadening.get("lorentzian")
+        return peak_matrix(self.irf, x, centres, shares, gaussian, lorentzian)
 
     def _calculate_peaks(self, profile: Profile) -> None:
         """Each phase's pattern (and peak widths) from its reflections (see

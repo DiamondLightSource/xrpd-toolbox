@@ -3,15 +3,13 @@ asymmetric unit by symmetry, CIF loading, and calculation of reflection
 positions and intensities."""
 
 import re
-from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, TypeAlias, TypeVar
+from typing import Any, Literal, NamedTuple, TypeAlias
 
 import matplotlib.pyplot as plt
 import numpy as np
 from pydantic import (
-    PrivateAttr,
     model_validator,
 )
 
@@ -35,9 +33,7 @@ from xrpd_toolbox.fit_engine.cell_geometry import (
     reciprocal_lattice_matrix,
     unit_cell_volume,
 )
-from xrpd_toolbox.fit_engine.fitting_core import (
-    RefinementBaseModel,
-)
+from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
 from xrpd_toolbox.fit_engine.intensity_corrections import (
     lorentz_factor,
 )
@@ -59,15 +55,19 @@ from xrpd_toolbox.fit_engine.reflections import (
     sum_peak_groups,
 )
 from xrpd_toolbox.fit_engine.structure_factor import (
-    calculate_structure_factor,
+    calculate_debye_waller_factor,
+    calculate_form_factor,
     displacement_tensors,
+    sum_structure_factor,
 )
 from xrpd_toolbox.fit_engine.symmetry import (
     SpaceGroup,
     get_symmetry_tables,
 )
+from xrpd_toolbox.utils.caching import array_cache, read_only
 from xrpd_toolbox.utils.cif_reader import U_ANISO_COMPONENTS, read_cif
 from xrpd_toolbox.utils.unit_conversion import (
+    q_space_to_s,
     q_space_to_theta,
 )
 
@@ -77,6 +77,7 @@ CrystalType: TypeAlias = Literal["powder", "single-crystal"]
 ITC_TABLES = get_symmetry_tables()
 
 
+@array_cache()
 def expand_asymmetric_unit(
     xyz: np.ndarray,
     occupancies: np.ndarray,
@@ -118,72 +119,33 @@ def expand_asymmetric_unit(
         np.column_stack([atom_index, positions]), axis=0, return_index=True
     )
 
-    return positions[idx], occupancies[idx], b_iso[idx], elements[idx]
+    # cached (see array_cache): shared between calls
+    return (
+        read_only(positions[idx]),
+        read_only(occupancies[idx]),
+        read_only(b_iso[idx]),
+        read_only(elements[idx]),
+    )
 
 
-def _same_inputs(stored: tuple, inputs: tuple) -> bool:
-    """Every input identical: the same object, arrays of the same shape,
-    dtype and values (nan never matches), anything else equal"""
-    if len(stored) != len(inputs):
-        return False
-    for old, new in zip(stored, inputs, strict=True):
-        if old is new:
-            continue
-        if isinstance(old, np.ndarray) or isinstance(new, np.ndarray):
-            if not (
-                isinstance(old, np.ndarray)
-                and isinstance(new, np.ndarray)
-                and old.shape == new.shape
-                and old.dtype == new.dtype
-                and np.array_equal(old, new)
-            ):
-                return False
-        elif old != new:
-            return False
-    return True
+@array_cache()
+def form_factors(elements: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """calculate_form_factor at each |Q| (cached, read-only): they only change
+    with the elements and the reflections, not as the atoms move"""
+    return read_only(calculate_form_factor(elements, q_space_to_s(q)))
 
 
-def _snapshot(value: Any) -> Any:
-    """What to keep of an input to compare with later ones: a copy of a
-    writeable array (so changing it in place is noticed), anything else as it
-    is (read-only arrays, numbers, strings and tuples of them can't change)"""
-    if isinstance(value, np.ndarray) and value.flags.writeable:
-        return value.copy()
-    return value
+@array_cache()
+def debye_waller_factors(
+    b_iso: np.ndarray, q: np.ndarray, hkl: np.ndarray
+) -> np.ndarray:
+    """calculate_debye_waller_factor (cached, read-only): they only change
+    with B (or U) and the reflections, not as the atoms move"""
+    return read_only(calculate_debye_waller_factor(b_iso, q_space_to_s(q), hkl))
 
 
-Result = TypeVar("Result")
-
-
-def reuse_if_unchanged(
-    cache: dict, inputs: tuple, calculate: Callable[[], Result]
-) -> Result:
-    """calculate(), or its last result (kept in cache) if every one of inputs
-    is identical to last time.
-
-    The result is exactly what calculate() would give, provided inputs holds
-    everything calculate depends on - so give calculate nothing else. There is
-    nothing to invalidate: any change to any input recalculates. Keep the
-    result's arrays read-only, as it is shared between calls.
-
-    During a refinement most evaluations repeat most of the calculation: a
-    finite-difference Jacobian moves one parameter at a time, so eg. the
-    reflection list only changes with the lattice and wavelength."""
-    if "inputs" in cache and _same_inputs(cache["inputs"], inputs):
-        return cache["result"]
-    result = calculate()
-    cache["inputs"] = tuple(_snapshot(value) for value in inputs)
-    cache["result"] = result
-    return result
-
-
-def _read_only(array: np.ndarray) -> np.ndarray:
-    array.setflags(write=False)
-    return array
-
-
+@array_cache()
 def structure_factors(
-    cache: dict,
     hkl: np.ndarray,
     positions: np.ndarray,
     occupancies: np.ndarray,
@@ -191,23 +153,16 @@ def structure_factors(
     elements: np.ndarray,
     q: np.ndarray,
 ) -> np.ndarray:
-    """calculate_structure_factor, reusing the last result (kept in cache) if
-    every input is identical (see reuse_if_unchanged): only the lattice and
-    the atoms change F, not the wavelength, background, peak shape, scale...
-    The result is read-only."""
-    return reuse_if_unchanged(
-        cache,
-        (hkl, positions, occupancies, b_iso, elements, q),
-        lambda: _read_only(
-            calculate_structure_factor(
-                hkl=hkl,
-                positions=positions,
-                occupancy=occupancies,
-                b_iso=b_iso,
-                elements=elements,
-                q=q,
-            )
-        ),
+    """F of each reflection (cached, read-only): only the lattice and the
+    atoms change it, not the wavelength, background, peak shape, scale..."""
+    return read_only(
+        sum_structure_factor(
+            hkl,
+            positions,
+            occupancies,
+            form_factors(elements, q),
+            debye_waller_factors(b_iso, q, hkl),
+        )
     )
 
 
@@ -269,6 +224,7 @@ class ReflectionGeometry(NamedTuple):
     peak_hkl: tuple[np.ndarray, ...]
 
 
+@array_cache()
 def reflection_geometry(
     cell: tuple[float, ...],
     rotations: np.ndarray,
@@ -314,9 +270,9 @@ def reflection_geometry(
     order, group_starts, two_theta, peak_hkl = peak_groups(np.degrees(2 * theta), hkl)
 
     for array in (hkl, q, multiplicity, lorentz, order, group_starts):
-        _read_only(array)
+        read_only(array)
     for array in (two_theta, *peak_hkl):
-        _read_only(array)
+        read_only(array)
     return ReflectionGeometry(
         hkl,
         q,
@@ -366,12 +322,6 @@ class Structure(RefinementBaseModel):
     name: str | None = None
     source: str | None = None
     # symmetry_operations: npt.NDArray[np.str_] | None = None
-
-    # the last result of each step of calculate_reflections, and its inputs:
-    # reused while the inputs are identical (see reuse_if_unchanged)
-    _reflection_cache: dict = PrivateAttr(default_factory=dict)
-    _atom_cache: dict = PrivateAttr(default_factory=dict)
-    _structure_factor_cache: dict = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
     def _constrain_on_creation(self) -> "Structure":
@@ -588,10 +538,10 @@ class Structure(RefinementBaseModel):
 
         rotations, translations = self.get_symmetry_operations()
 
-        # each step reuses its last result while its inputs are unchanged:
-        # during a refinement the reflection list only changes with the
-        # lattice and wavelength, the expanded atoms with the atoms
-        geometry_inputs = (
+        # each step is cached (see array_cache): during a refinement the
+        # reflection list only changes with the lattice and wavelength, the
+        # expanded atoms with the atoms
+        geometry = reflection_geometry(
             self.lattice.cell(),
             rotations,
             translations,
@@ -599,28 +549,9 @@ class Structure(RefinementBaseModel):
             mode,
             mode == "powder" and multiplicity_method,
         )
-        geometry = reuse_if_unchanged(
-            self._reflection_cache,
-            geometry_inputs,
-            lambda: reflection_geometry(*geometry_inputs),
-        )
-
-        atom_inputs = (
-            self.positions,
-            self.occupancies,
-            self.displacements(),
-            self.element_array,
-            rotations,
-            translations,
-        )
-        positions, occupancies, b_iso, elements = reuse_if_unchanged(
-            self._atom_cache,
-            atom_inputs,
-            lambda: tuple(_read_only(a) for a in expand_asymmetric_unit(*atom_inputs)),
-        )
+        positions, occupancies, b_iso, elements = self.expanded_atoms()
 
         structure_factor = structure_factors(
-            self._structure_factor_cache,
             geometry.hkl,
             positions,
             occupancies,

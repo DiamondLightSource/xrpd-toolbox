@@ -68,6 +68,12 @@ AUTO_THREADS: tuple[tuple[int, int], ...] = (
 )
 AUTO_MAX_THREADS = 4
 
+# least_squares stops when a step lowers the cost by less than this fraction
+# (see Model.refine_model). Rietveld programs stop at ~1e-4 to 1e-5; SciPy's
+# default, 1e-8, kept refining poorly determined parameters for hundreds of
+# iterations (eg. 7x longer for the silicon example, to the same GoF)
+REFINE_FTOL = 1e-6
+
 
 def auto_threads(n_parameters: int) -> int:
     """The number of BLAS threads to refine n_parameters with"""
@@ -451,6 +457,7 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
         step_time: float | None = None,
         max_nfev: int = 1000,
         maxiter: int | None = None,
+        ftol: float = REFINE_FTOL,
         callback: Callable[[np.ndarray], None] | None = None,
         print_every: int = 10,
         verbose: bool = True,
@@ -465,6 +472,8 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
             block: wait at the end until the plot is closed
         step_time: seconds to pause at each step
         max_nfev, maxiter: limits for least_squares and minimize
+        ftol: least_squares stops when a step lowers the cost (chi-squared)
+            by less than this fraction; smaller refines further, for longer
         callback: called with the refined values at each step
         print_every: print the fit statistics (reduced chi-squared, Rwp, Rp,
             Rexp, GoF) every print_every steps; 0 never
@@ -486,6 +495,7 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
             step_time,
             max_nfev,
             maxiter,
+            ftol,
             callback,
             print_every,
             verbose,
@@ -701,6 +711,7 @@ def _refine(
     step_time: float | None,
     max_nfev: int,
     maxiter: int | None,
+    ftol: float,
     callback: Callable[[np.ndarray], None] | None,
     print_every: int,
     verbose: bool,
@@ -819,6 +830,7 @@ def _refine(
                 "x0": x0,
                 "bounds": (lower, upper),
                 "max_nfev": max_nfev,
+                "ftol": ftol,
                 # parameters span many orders of magnitude (eg. irf ~1e-3,
                 # background ~1e3, peak amplitudes ~1e8), so scale each by its
                 # sensitivity; with x_scale=1 trf takes poor steps

@@ -285,7 +285,7 @@ def le_bail_with_sample_holder() -> PatternRefinement:
     the zero offset move its peaks almost alike. What differs is the height of
     the powder's surface, below the holder's: TbOHCO3 has a displacement of
     its own (sycos, a correction of that phase only).
-    When written: Rwp 5.59%, against 7.14% before the peak asymmetry"""
+    When written: Rwp 5.78%, against 7.14% before the peak asymmetry"""
     data = ScatteringData.from_xye(
         REPO / "tests" / "data" / "cw_xrd" / "TbOHCO3.xy",
         x_unit="tth",

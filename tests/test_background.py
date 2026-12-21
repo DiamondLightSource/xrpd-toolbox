@@ -60,3 +60,23 @@ def test_linear_interpolation_estimate_is_the_baseline_under_dense_peaks():
     assert len(background.y_sample) == len(simple.y_sample)
     assert np.max(np.abs(estimate - BASELINE)) < 3 * NOISE
     assert np.mean(estimate - BASELINE) == pytest.approx(0, abs=NOISE)
+
+
+def test_chebyshev_follows_its_coefficients_range_and_degree():
+    """The polynomials are kept between calls: changing the coefficients, the
+    range or the degree must still give chebval's background"""
+    background = ChebyshevBackground.estimate(X, pattern(), degree=6)
+
+    def expected() -> np.ndarray:
+        assert background.x_min is not None and background.x_max is not None
+        scaled = 2 * (X - background.x_min) / (background.x_max - background.x_min) - 1
+        coefficients = np.asarray(background.coefficients, dtype=float)
+        return np.polynomial.chebyshev.chebval(scaled, coefficients)
+
+    np.testing.assert_allclose(background.calculate(X), expected())
+    background.coefficients.value[2] += 5
+    np.testing.assert_allclose(background.calculate(X), expected())
+    background.x_max = 130.0
+    np.testing.assert_allclose(background.calculate(X), expected())
+    background.add_coefficient(3.0)
+    np.testing.assert_allclose(background.calculate(X), expected())

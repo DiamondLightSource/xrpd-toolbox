@@ -349,6 +349,6 @@ def test_the_peaks_are_reused_while_only_intensities_change(monkeypatch):
 
     model.zero_offset.value = 0.01
     assert recalculated()
+    # back to peaks already calculated: reused (see peak_matrix)
     model.zero_offset.value = 0.0
-    assert recalculated()
     assert not recalculated()
