@@ -309,19 +309,19 @@ def test_refine_can_leave_the_final_plot_open_without_blocking(monkeypatch, bloc
     plt.close("all")
 
 
-def test_the_peaks_are_reused_while_only_the_background_changes(monkeypatch):
-    """The Jacobian moves one parameter at a time: moving the background must
-    reuse the peaks already calculated, and anything they depend on must
-    calculate them again"""
+def test_the_peaks_are_reused_while_only_intensities_change(monkeypatch):
+    """The Jacobian moves one parameter at a time: moving the background or a
+    scale must reuse the peaks already calculated, and anything their shapes
+    depend on must calculate them again"""
     model = make_model()
     calls = []
-    calculate = type(model.irf).calculate_profile
+    calculate = type(model.irf).calculate_peaks
 
     def counted(self, *args, **kwargs):
         calls.append(1)
         return calculate(self, *args, **kwargs)
 
-    monkeypatch.setattr(type(model.irf), "calculate_profile", counted)
+    monkeypatch.setattr(type(model.irf), "calculate_peaks", counted)
 
     def recalculated() -> bool:
         """Whether calculate_profile calculated any peaks again"""
@@ -334,9 +334,15 @@ def test_the_peaks_are_reused_while_only_the_background_changes(monkeypatch):
     background.y_sample.value[0] += 10
     assert not recalculated()
 
+    def silicon_pattern() -> np.ndarray:
+        assert model.profile is not None
+        return model.profile.phases[0].pattern_intensity.copy()
+
     silicon = model.phases.scales[0]
+    before = silicon_pattern()
     silicon.value = 2 * float(silicon)
-    assert recalculated()
+    assert not recalculated()
+    np.testing.assert_allclose(silicon_pattern(), 2 * before)
 
     model.irf.wdt = 5.0  # not a parameter: it still changes the peaks
     assert recalculated()

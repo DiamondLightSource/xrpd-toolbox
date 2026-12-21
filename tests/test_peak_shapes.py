@@ -14,6 +14,7 @@ from xrpd_toolbox.fit_engine.peak_shape_functions import (
     lorentzian_shape,
     pearson_vii_shape,
     pseudo_voigt_shape,
+    windowed_peaks,
 )
 
 ALL_IRFS = [Cagloti, ExtendedCaglioti, TCHZ, FCJPseudoVoigt, ModifiedPearsonVII]
@@ -248,3 +249,33 @@ def test_fcj_profile_has_a_low_angle_tail_and_keeps_its_area():
     assert centroid < 10.0
     # the peak can't be shifted beyond the Bragg angle
     assert x[np.argmax(profile)] <= 10.0 + 1e-3
+
+
+@pytest.mark.parametrize("irf_cls", ALL_IRFS)
+def test_each_peak_is_a_column_and_the_profile_their_sum(irf_cls):
+    """calculate_peaks gives each peak on its own, at unit intensity, so the
+    profile (and the peaks reused while only intensities change) is
+    peaks @ intensities"""
+    irf = irf_cls()
+    x = np.linspace(20, 60, 40001)
+    centres = np.array([30.0, 30.05, 45.0])
+    intensities = np.array([1.0, 3.0, 2.0])
+
+    peaks = irf.calculate_peaks(x, centres)
+    assert peaks.shape == (len(x), len(centres))
+    for k, centre in enumerate(centres):
+        alone = irf.calculate_profile(x, np.array([centre]), np.ones(1))
+        np.testing.assert_allclose(peaks[:, [k]].toarray().ravel(), alone)
+    np.testing.assert_allclose(
+        irf.calculate_profile(x, centres, intensities), peaks @ intensities
+    )
+
+
+def test_windowed_peaks_are_their_shapes_within_the_window():
+    x = np.linspace(20, 40, 2001)
+    centres, fwhm = np.array([25.0, 35.0]), np.array([0.1, 0.2])
+    peaks = windowed_peaks(x, centres, fwhm, 3.05, gaussian_shape, fwhm).toarray()
+    for k in range(2):
+        expected = gaussian_shape(x - centres[k], fwhm[k])
+        expected[np.abs(x - centres[k]) > 3.05 * fwhm[k]] = 0
+        np.testing.assert_allclose(peaks[:, k], expected)

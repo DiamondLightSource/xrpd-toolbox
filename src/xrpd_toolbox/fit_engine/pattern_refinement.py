@@ -32,6 +32,7 @@ from xrpd_toolbox.fit_engine.peak_shape_functions import (
     IRF,
     FCJPseudoVoigt,
     IntrumentResolutionFunction,
+    combine_peaks,
 )
 from xrpd_toolbox.fit_engine.phases import (
     HklPhase,
@@ -276,29 +277,6 @@ class PatternRefinement(Model[ScatteringData]):
         except ValueError:  # every scale is zero, or no RietveldPhase
             return [np.nan] * len(self.phases)
 
-    def _peak_shapes(self, profile: Profile, phase: PhaseProfile) -> sparse.csc_array:
-        """Each of the phase's peaks at unit intensity (at every wavelength,
-        each by its share), as the columns of a sparse (x, peak) matrix: the
-        phase's pattern is shapes @ intensities"""
-        x, centres, shares, broadening = self._peak_inputs(profile, phase)
-        lines, n_peaks = centres.shape
-        rows, columns, values = [], [], []
-        for k in range(n_peaks):
-            shape = self.irf.calculate_profile(
-                x=x,
-                peak_centres=centres[:, k],
-                peak_intensities=shares[:, k],
-                **{name: np.full(lines, b[k]) for name, b in broadening.items()},
-            )
-            (inside,) = np.nonzero(shape)
-            rows.append(inside)
-            columns.append(np.full(len(inside), k))
-            values.append(shape[inside])
-        return sparse.csc_array(
-            (np.concatenate(values), (np.concatenate(rows), np.concatenate(columns))),
-            shape=(len(x), n_peaks),
-        )
-
     def _extract_intensities(
         self,
         profile: Profile,
@@ -326,7 +304,8 @@ class PatternRefinement(Model[ScatteringData]):
         if not extracted:
             return
 
-        shapes = [self._peak_shapes(profile, pp) for _, pp in extracted]
+        peaks = [self._peak_matrix(profile, position[id(p)]) for p, _ in extracted]
+        shapes = [matrix for matrix, _ in peaks]
         update = np.concatenate(
             [
                 np.ones(len(pp.peak_intensities), dtype=bool)
@@ -340,8 +319,7 @@ class PatternRefinement(Model[ScatteringData]):
         weights = calculate_weights(y_obs=self.data.y, y_obs_error=self.data.e)
         groups = overlapping_peaks(
             np.concatenate([pp.peak_positions for _, pp in extracted]),
-            # set with the patterns (see _calculate_peaks)
-            np.concatenate([np.asarray(pp.peak_fwhm, float) for _, pp in extracted]),
+            np.concatenate([fwhm for _, fwhm in peaks]),
         )
         found = le_bail_extraction(
             sparse.csc_array(sparse.hstack(shapes)),
@@ -437,38 +415,46 @@ class PatternRefinement(Model[ScatteringData]):
         centres = phase.peak_positions - zero_offset + offsets
         return profile.x - zero_offset, centres, shares, broadening
 
-    def _phase_peaks(self, profile: Profile, k: int) -> tuple[np.ndarray, np.ndarray]:
-        """Phase k's pattern, and its peak widths at the main wavelength.
+    def _peak_matrix(
+        self, profile: Profile, k: int
+    ) -> tuple[sparse.csc_array, np.ndarray]:
+        """Phase k's peaks at unit intensity (at every wavelength, each by its
+        share), as the columns of a sparse (x, peak) matrix: its pattern is
+        matrix @ intensities. And the peak widths, at the main wavelength.
 
-        The last ones are reused while the IRF and the phase's peaks are
-        unchanged: eg. while the Jacobian moves the background"""
+        The last ones are reused while the IRF and the peaks' positions and
+        broadening are unchanged: eg. while the Jacobian moves the background,
+        a scale or anything else that only changes intensities"""
         x, centres, shares, broadening = self._peak_inputs(profile, profile.phases[k])
-        intensities = shares * profile.phases[k].peak_intensities
-        inputs: list = [type(self.irf), self.irf.model_dump_json()]
-        inputs += [x, centres, intensities]
+        lines, n_peaks = centres.shape
+        inputs: list = [type(self.irf), self.irf.model_dump_json(), x, centres, shares]
         for name in sorted(broadening):
             inputs += [name, broadening[name]]
 
-        def calculate() -> tuple[np.ndarray, np.ndarray]:
-            pattern = self.irf.calculate_profile(
-                x=x,
-                peak_centres=centres.ravel(),
-                peak_intensities=intensities.ravel(),
-                **{name: np.tile(b, len(centres)) for name, b in broadening.items()},
+        def calculate() -> tuple[sparse.csc_array, np.ndarray]:
+            # each peak at every wavelength (one row of centres each), added
+            # into one by the wavelengths' shares
+            every_line = self.irf.calculate_peaks(
+                x,
+                centres.ravel(),
+                **{name: np.tile(b, lines) for name, b in broadening.items()},
             )
+            peak = np.tile(np.arange(n_peaks), lines)
+            matrix = combine_peaks(every_line, peak, shares.ravel(), n_peaks)
             widths = self.irf.calculate_peak_widths(centres[0], **broadening)
             fwhm = np.asarray(widths[0] if isinstance(widths, tuple) else widths)
-            for array in (pattern, fwhm):  # shared between calls
-                array.setflags(write=False)
-            return pattern, fwhm
+            fwhm.setflags(write=False)  # shared between calls
+            return matrix, fwhm
 
         cache = self._peak_cache.setdefault(k, {})
         return reuse_if_unchanged(cache, tuple(inputs), calculate)
 
     def _calculate_peaks(self, profile: Profile) -> None:
-        """Each phase's pattern (and peak widths) from its reflections"""
+        """Each phase's pattern (and peak widths) from its reflections (see
+        _peak_matrix)"""
         for k, phase in enumerate(profile.phases):
-            phase.pattern_intensity, phase.peak_fwhm = self._phase_peaks(profile, k)
+            matrix, phase.peak_fwhm = self._peak_matrix(profile, k)
+            phase.pattern_intensity = matrix @ phase.peak_intensities
 
     def _build_profile(self) -> Profile:
         """Every phase's reflections at their Bragg angles (plus the zero

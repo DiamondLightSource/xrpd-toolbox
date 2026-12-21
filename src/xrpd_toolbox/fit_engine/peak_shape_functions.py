@@ -4,7 +4,7 @@ from typing import Annotated, ClassVar, Literal
 
 import numpy as np
 from numba import njit
-from scipy import special
+from scipy import sparse, special
 
 from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.fitting_core import Component, ComponentOf
@@ -88,9 +88,9 @@ def tchz_fwhm(
 
 class IRF(Component):
     """An instrument resolution function: the peak shape and width against
-    angle. Subclass it for your own (see Component): calculate_peak_widths,
-    and calculate_profile, usually a unit-area shape function given to
-    sum_windowed_peaks (see Cagloti)."""
+    angle. Subclass it for your own (see Component, and IRF.md):
+    calculate_peak_widths, and calculate_peaks, usually a unit-area shape
+    function given to windowed_peaks (see Cagloti)."""
 
     type_field: ClassVar[str] = "irf_type"
 
@@ -103,14 +103,25 @@ class IRF(Component):
         )
 
     @abstractmethod
-    def calculate_profile(
-        self, x: np.ndarray, peak_centres: np.ndarray, peak_intensities: np.ndarray
-    ) -> np.ndarray:
-        """Calculates the profile of peaks with the stored values,
-        and for the given peak_centres/intensities"""
+    def calculate_peaks(
+        self, x: np.ndarray, peak_centres: np.ndarray
+    ) -> sparse.csc_array:
+        """Each peak at unit intensity, as the columns of a sparse (x, peak)
+        matrix (see windowed_peaks)"""
         raise NotImplementedError(
-            "calculate_profile method must be implemented for subclasses"
+            "calculate_peaks method must be implemented for subclasses"
         )
+
+    def calculate_profile(
+        self,
+        x: np.ndarray,
+        peak_centres: np.ndarray,
+        peak_intensities: np.ndarray,
+        **broadening: np.ndarray,
+    ) -> np.ndarray:
+        """The sum of the peaks, each at its intensity. broadening (eg.
+        gaussian, lorentzian) is passed on to calculate_peaks"""
+        return self.calculate_peaks(x, peak_centres, **broadening) @ peak_intensities
 
 
 # Peak shapes all have unit area, so a reflection's intensity is its integrated
@@ -167,29 +178,44 @@ def berar_baldinozzi_asymmetry(
     )
 
 
-def sum_windowed_peaks(
+def windowed_peaks(
     x: np.ndarray,
     peak_centres: np.ndarray,
-    peak_intensities: np.ndarray,
     fwhm: np.ndarray,
     wdt: float,
     shape: Callable[..., np.ndarray],
     *shape_parameters: np.ndarray,
-) -> np.ndarray:
-    """Sum peaks, each calculated only within wdt * fwhm of its centre (x
-    sorted), all at once.
+) -> sparse.csc_array:
+    """Each peak at unit intensity, calculated only within wdt * fwhm of its
+    centre (x sorted), as the columns of a sparse (x, peak) matrix: the
+    pattern is matrix @ intensities.
 
     shape(dx, *parameters) gives the unit-area shape at dx = x - centre, with
     each of shape_parameters (one value per peak, eg. fwhm) for that peak."""
     start = np.searchsorted(x, peak_centres - wdt * fwhm)
     end = np.searchsorted(x, peak_centres + wdt * fwhm, side="right")
-    # every (point, peak) pair: i the peak, j the point (start[i] to end[i])
+    # every (point, peak) pair, peak by peak: i the peak, j the point
     counts = np.maximum(end - start, 0)
     i = np.repeat(np.arange(len(peak_centres)), counts)
     j = np.arange(len(i)) - np.repeat(np.cumsum(counts) - counts - start, counts)
 
-    peaks = shape(x[j] - peak_centres[i], *(p[i] for p in shape_parameters))
-    return np.bincount(j, peak_intensities[i] * peaks, minlength=len(x))
+    values = shape(x[j] - peak_centres[i], *(p[i] for p in shape_parameters))
+    column_starts = np.concatenate([[0], np.cumsum(counts)])
+    return sparse.csc_array(
+        (values, j, column_starts), shape=(len(x), len(peak_centres))
+    )
+
+
+def combine_peaks(
+    peaks: sparse.csc_array, into: np.ndarray, weights: np.ndarray, n_peaks: int
+) -> sparse.csc_array:
+    """peaks (columns, see windowed_peaks) added together into n_peaks: column
+    k into column into[k], times weights[k] (eg. a peak at each wavelength,
+    or at each point of a quadrature, into one)"""
+    adding = sparse.csc_array(
+        (weights, (np.arange(len(into)), into)), shape=(len(into), n_peaks)
+    )
+    return sparse.csc_array(peaks @ adding)
 
 
 class Cagloti(IRF):
@@ -210,13 +236,11 @@ class Cagloti(IRF):
         )
         return np.maximum(fwhm, MIN_FWHM)
 
-    def calculate_profile(
-        self, x: np.ndarray, peak_centres: np.ndarray, peak_intensities: np.ndarray
-    ) -> np.ndarray:
+    def calculate_peaks(
+        self, x: np.ndarray, peak_centres: np.ndarray
+    ) -> sparse.csc_array:
         fwhm = self.calculate_peak_widths(peak_centres)
-        return sum_windowed_peaks(
-            x, peak_centres, peak_intensities, fwhm, self.wdt, gaussian_shape, fwhm
-        )
+        return windowed_peaks(x, peak_centres, fwhm, self.wdt, gaussian_shape, fwhm)
 
 
 class ExtendedCaglioti(IRF):
@@ -244,13 +268,11 @@ class ExtendedCaglioti(IRF):
         )
         return np.maximum(fwhm, MIN_FWHM)
 
-    def calculate_profile(
-        self, x: np.ndarray, peak_centres: np.ndarray, peak_intensities: np.ndarray
-    ) -> np.ndarray:
+    def calculate_peaks(
+        self, x: np.ndarray, peak_centres: np.ndarray
+    ) -> sparse.csc_array:
         fwhm = self.calculate_peak_widths(peak_centres)
-        return sum_windowed_peaks(
-            x, peak_centres, peak_intensities, fwhm, self.wdt, gaussian_shape, fwhm
-        )
+        return windowed_peaks(x, peak_centres, fwhm, self.wdt, gaussian_shape, fwhm)
 
 
 @njit(cache=True)
@@ -321,20 +343,15 @@ class TCHZ(ThompsonCoxHastingsWidths):
     p3: Parameter = Parameter(value=0.0, refine=False)
     p4: Parameter = Parameter(value=0.0, refine=False)
 
-    def calculate_profile(
-        self,
-        x: np.ndarray,
-        peak_centres: np.ndarray,
-        peak_intensities: np.ndarray,
-        **broadening: np.ndarray,
-    ) -> np.ndarray:
+    def calculate_peaks(
+        self, x: np.ndarray, peak_centres: np.ndarray, **broadening: np.ndarray
+    ) -> sparse.csc_array:
         """broadening: gaussian and/or lorentzian sample broadening, passed on
         to calculate_peak_widths"""
         fwhm, eta = self.calculate_peak_widths(peak_centres, **broadening)
-        return sum_windowed_peaks(
+        return windowed_peaks(
             x,
             peak_centres,
-            peak_intensities,
             fwhm,
             self.wdt,
             self.calculate_shape,
@@ -441,31 +458,28 @@ class FCJPseudoVoigt(ThompsonCoxHastingsWidths):
     # between the two equivalent solutions
     h_l_ratio: Parameter | None = None
 
-    def calculate_profile(
-        self,
-        x: np.ndarray,
-        peak_centres: np.ndarray,
-        peak_intensities: np.ndarray,
-        **broadening: np.ndarray,
-    ) -> np.ndarray:
+    def calculate_peaks(
+        self, x: np.ndarray, peak_centres: np.ndarray, **broadening: np.ndarray
+    ) -> sparse.csc_array:
         """broadening: gaussian and/or lorentzian sample broadening, passed on
         to calculate_peak_widths"""
         fwhm, eta = self.calculate_peak_widths(peak_centres, **broadening)
         offsets, weights = fcj_axial_divergence(
             peak_centres, fwhm, float(self.s_l), float(self.h_l)
         )
-        # each peak spread over its quadrature points: a pseudo-Voigt at each
+        # each peak spread over its quadrature points: a pseudo-Voigt at each,
+        # added together by their weights
         peak, k = np.nonzero(weights)
-        return sum_windowed_peaks(
+        points = windowed_peaks(
             x,
             peak_centres[peak] + offsets[peak, k],
-            peak_intensities[peak] * weights[peak, k],
             fwhm[peak],
             self.wdt,
             pseudo_voigt_shape,
             fwhm[peak],
             eta[peak],
         )
+        return combine_peaks(points, peak, weights[peak, k], len(peak_centres))
 
 
 # the Pearson VII tails only have a finite area for m > 0.5
@@ -514,24 +528,13 @@ class ModifiedPearsonVII(IRF):
         m = float(self.m0) + float(self.m1) / two_theta + float(self.m2) / two_theta**2
         return np.maximum(m, MIN_PEARSON_EXPONENT)
 
-    def calculate_profile(
-        self,
-        x: np.ndarray,
-        peak_centres: np.ndarray,
-        peak_intensities: np.ndarray,
-    ) -> np.ndarray:
+    def calculate_peaks(
+        self, x: np.ndarray, peak_centres: np.ndarray
+    ) -> sparse.csc_array:
         fwhm = self.calculate_peak_widths(peak_centres)
         m = self.calculate_exponents(peak_centres)
-
-        return sum_windowed_peaks(
-            x,
-            peak_centres,
-            peak_intensities,
-            fwhm,
-            self.wdt,
-            pearson_vii_shape,
-            fwhm,
-            m,
+        return windowed_peaks(
+            x, peak_centres, fwhm, self.wdt, pearson_vii_shape, fwhm, m
         )
 
 

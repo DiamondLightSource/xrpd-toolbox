@@ -6,7 +6,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from scipy import sparse
 
 from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.background import ConstantBackground
@@ -275,12 +274,7 @@ def extraction(centres, true, start, **kwargs) -> np.ndarray:
     """le_bail_extraction of Gaussian peaks at centres (fwhm 0.1) from their
     noiseless pattern at intensities true, on a background of 100, each point
     weighted as for Poisson counts"""
-    irf = Cagloti(u=Parameter(0), w=Parameter(0.01))
-    shapes = sparse.csc_array(
-        np.column_stack(
-            [irf.calculate_profile(X, np.array([c]), np.ones(1)) for c in centres]
-        )
-    )
+    shapes = Cagloti(u=Parameter(0), w=Parameter(0.01)).calculate_peaks(X, centres)
     background = np.full_like(X, 100.0)
     observed = background + shapes @ np.asarray(true, dtype=float)
     return le_bail_extraction(
