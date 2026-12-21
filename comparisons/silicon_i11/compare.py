@@ -27,7 +27,7 @@ from typing import Any
 
 import numpy as np
 
-from xrpd_toolbox.core import Parameter, ScatteringData
+from xrpd_toolbox.core import Parameter
 from xrpd_toolbox.fit_engine.background import ChebyshevBackground
 from xrpd_toolbox.fit_engine.pattern_refinement import PatternRefinement
 from xrpd_toolbox.fit_engine.peak_shape_functions import FCJPseudoVoigt
@@ -37,7 +37,8 @@ from xrpd_toolbox.fit_engine.profile_corrections import (
     Polarisation,
     SampleDisplacement,
 )
-from xrpd_toolbox.utils.unit_conversion import beam_energy_to_wavelength
+from xrpd_toolbox.fit_engine.radiation import SynchrotronXray
+from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -60,10 +61,7 @@ def xrpd_toolbox_refinement(
     data = ScatteringData.from_xye(
         str(xye),
         x_unit="tth",
-        data_type="xray",
-        wavelength=Parameter(
-            value=beam_energy_to_wavelength(15), refine=True, bounds=[0, np.inf]
-        ),
+        radiation=SynchrotronXray.from_energy(15),  # keV, its wavelength refined
     ).trim_data(x_min=TWO_THETA_MIN, x_max=TWO_THETA_MAX)
 
     irf = FCJPseudoVoigt()
@@ -91,6 +89,7 @@ def xrpd_toolbox_refinement(
     start = time.perf_counter()
     with contextlib.redirect_stdout(io.StringIO()):
         model.fix_parameters(irf)
+        model.refine_parameters(model.data.radiation)  # its wavelength
         refine()
         model.refine_parameters(irf.u, irf.w, irf.x, irf.y)
         refine()
