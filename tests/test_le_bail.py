@@ -247,6 +247,30 @@ def test_copy_model_leaves_the_model_as_it_is():
     assert refined.phase_as(0, HklPhase).lattice.cell() != phase.lattice.cell()
 
 
+@pytest.mark.parametrize(
+    "spacegroup, cell",
+    [
+        ("Fd-3m", (5.43,)),
+        ("R-3m", (10.49, None, 3.99, 90, 90, 120)),
+        ("P21/c", (5.1, 7.3, 9.2, 90, 101.3, 90)),
+    ],
+)
+def test_the_indexed_peaks_follow_the_cell(spacegroup, cell):
+    """Each indexed peak keeps its reflections (its name's equivalents) as the
+    cell changes, at the positions every allowed peak has (see all_peaks)"""
+    phase = HklPhase.from_cell(spacegroup, *cell)
+    data_ = data(np.ones_like(X))
+    phase.index(data_)
+    phase.lattice.a = LatticeParameter(float(phase.lattice.cell()[0]) * 1.01)
+
+    profile = phase.phase_profile(data_, 0.0)
+    peaks = phase.all_peaks(data_.wavelength)
+    order = [peaks.names[name] for name in phase.peaks]
+    np.testing.assert_allclose(profile.bragg_two_theta, peaks.two_theta[order])
+    for reflections, i in zip(profile.hkl, order, strict=True):
+        assert set(map(tuple, reflections)) == set(map(tuple, peaks.hkl[i]))
+
+
 def extraction(centres, true, start, **kwargs) -> np.ndarray:
     """le_bail_extraction of Gaussian peaks at centres (fwhm 0.1) from their
     noiseless pattern at intensities true, on a background of 100, each point

@@ -307,3 +307,42 @@ def test_refine_can_leave_the_final_plot_open_without_blocking(monkeypatch, bloc
     # the annotated final plot is there either way
     assert plt.gcf().axes[0].get_title() == "test"
     plt.close("all")
+
+
+def test_the_peaks_are_reused_while_only_the_background_changes(monkeypatch):
+    """The Jacobian moves one parameter at a time: moving the background must
+    reuse the peaks already calculated, and anything they depend on must
+    calculate them again"""
+    model = make_model()
+    calls = []
+    calculate = type(model.irf).calculate_profile
+
+    def counted(self, *args, **kwargs):
+        calls.append(1)
+        return calculate(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(model.irf), "calculate_profile", counted)
+
+    def recalculated() -> bool:
+        """Whether calculate_profile calculated any peaks again"""
+        before = len(calls)
+        model.calculate_profile()
+        return len(calls) > before
+
+    recalculated()
+    background = model.background_as(LinearInterpolationBackground)
+    background.y_sample.value[0] += 10
+    assert not recalculated()
+
+    silicon = model.phases.scales[0]
+    silicon.value = 2 * float(silicon)
+    assert recalculated()
+
+    model.irf.wdt = 5.0  # not a parameter: it still changes the peaks
+    assert recalculated()
+
+    model.zero_offset.value = 0.01
+    assert recalculated()
+    model.zero_offset.value = 0.0
+    assert recalculated()
+    assert not recalculated()

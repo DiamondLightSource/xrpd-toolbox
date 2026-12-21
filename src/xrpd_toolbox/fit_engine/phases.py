@@ -42,7 +42,10 @@ from xrpd_toolbox.fit_engine.lattice import (
 )
 from xrpd_toolbox.fit_engine.profile import PhaseProfile
 from xrpd_toolbox.fit_engine.profile_corrections import ProfileCorrectionType
-from xrpd_toolbox.fit_engine.reflections import laue_canonical
+from xrpd_toolbox.fit_engine.reflections import (
+    equivalent_reflections,
+    laue_canonical,
+)
 from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 from xrpd_toolbox.utils.unit_conversion import q_space_to_theta
 
@@ -221,6 +224,7 @@ class HklPhase(Phase):
     intensities: ParameterArray | None = None
 
     _peak_cache: dict = PrivateAttr(default_factory=dict)
+    _reflection_cache: dict = PrivateAttr(default_factory=dict)
 
     @classmethod
     def from_cell(
@@ -294,6 +298,23 @@ class HklPhase(Phase):
         inputs = (self.lattice.cell(), rotations, translations, float(wavelength))
         return reuse_if_unchanged(self._peak_cache, inputs, lambda: hkl_peaks(*inputs))
 
+    def peak_reflections(self) -> list[np.ndarray]:
+        """Every reflection of each indexed peak (see peaks), shape
+        (multiplicity, 3): its name's equivalents, whatever the cell"""
+        rotations, _ = ITC_TABLES[self.spacegroup].get_rotations_and_translations()
+
+        def reflections() -> list[np.ndarray]:
+            groups = [
+                equivalent_reflections(np.array(name.split(), int), rotations)
+                for name in self.peaks
+            ]
+            for group in groups:  # shared between calls
+                group.setflags(write=False)
+            return groups
+
+        inputs = (tuple(self.peaks), self.spacegroup)
+        return reuse_if_unchanged(self._reflection_cache, inputs, reflections)
+
     def index(self, data: ScatteringData) -> None:
         """Fix the peaks: those within INDEX_MARGIN of the data, each starting
         at intensity 1 and set to refine"""
@@ -320,23 +341,31 @@ class HklPhase(Phase):
             self.index(data)
         assert self.intensities is not None
 
-        peaks = self.all_peaks(data.wavelength)
-        missing = [name for name in self.peaks if name not in peaks.names]
-        if missing:
+        hkl = self.peak_reflections()
+        # the peaks' positions at the current cell: the same names, so the same
+        # reflections, as the cell changes
+        matrix = self.reciprocal_lattice_matrix()
+        q = np.array([np.linalg.norm(h[0] @ matrix) for h in hkl])
+        with np.errstate(invalid="ignore"):
+            two_theta = np.degrees(2 * q_space_to_theta(q, wavelength=data.wavelength))
+        if np.any(np.isnan(two_theta)):
+            beyond = [
+                name
+                for name, t in zip(self.peaks, two_theta, strict=True)
+                if np.isnan(t)
+            ]
             raise ValueError(
-                f"{self.name}: peaks {missing} are no longer reflections: "
+                f"{self.name}: peaks {beyond} are beyond 2theta = 180 degrees: "
                 "index again (set intensities to None)"
             )
-        order = np.array([peaks.names[name] for name in self.peaks], dtype=int)
-        hkl = [peaks.hkl[i] for i in order]
-        two_theta = peaks.two_theta[order]
+        volume = float(unit_cell_volume(*self.lattice.cell(), degrees=True))
         intensities = np.array(self.intensities.value, dtype=float)
         multiplicities = np.array([len(h) for h in hkl], dtype=float)
         lorentz = lorentz_factor(np.radians(two_theta / 2))
         # intensity = multiplicity * |F|^2 / V^2 * Lorentz, as calculated from
         # a structure (see Structure.calculate_reflections)
         structure_factors = np.sqrt(
-            intensities * peaks.volume**2 / (multiplicities * lorentz)
+            intensities * volume**2 / (multiplicities * lorentz)
         )
         return PhaseProfile(
             name=self.name,

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import numpy as np
-from pydantic import Field, computed_field
+from pydantic import Field, PrivateAttr, computed_field
 from scipy import sparse
 
 from xrpd_toolbox.core import Parameter, ParameterArray
@@ -17,6 +17,7 @@ from xrpd_toolbox.fit_engine.background import (
     BackgroundType,
     ConstantBackground,
 )
+from xrpd_toolbox.fit_engine.crystal_structure import reuse_if_unchanged
 from xrpd_toolbox.fit_engine.fit_statistics import (
     calculate_chi_squared,
     calculate_expected_r_factor,
@@ -192,6 +193,8 @@ class PatternRefinement(Model[ScatteringData]):
     profile: Profile | None = Field(
         default=None, repr=False
     )  # the calculated pattern, updated each time calculate_profile is run
+
+    _peak_cache: dict = PrivateAttr(default_factory=dict)
 
     def model_post_init(self, __context: Any):
         super().model_post_init(__context)
@@ -434,19 +437,38 @@ class PatternRefinement(Model[ScatteringData]):
         centres = phase.peak_positions - zero_offset + offsets
         return profile.x - zero_offset, centres, shares, broadening
 
-    def _calculate_peaks(self, profile: Profile) -> None:
-        """Each phase's pattern (and peak widths) from its reflections"""
-        for phase in profile.phases:
-            x, centres, shares, broadening = self._peak_inputs(profile, phase)
-            phase.pattern_intensity = self.irf.calculate_profile(
+    def _phase_peaks(self, profile: Profile, k: int) -> tuple[np.ndarray, np.ndarray]:
+        """Phase k's pattern, and its peak widths at the main wavelength.
+
+        The last ones are reused while the IRF and the phase's peaks are
+        unchanged: eg. while the Jacobian moves the background"""
+        x, centres, shares, broadening = self._peak_inputs(profile, profile.phases[k])
+        intensities = shares * profile.phases[k].peak_intensities
+        inputs: list = [type(self.irf), self.irf.model_dump_json()]
+        inputs += [x, centres, intensities]
+        for name in sorted(broadening):
+            inputs += [name, broadening[name]]
+
+        def calculate() -> tuple[np.ndarray, np.ndarray]:
+            pattern = self.irf.calculate_profile(
                 x=x,
                 peak_centres=centres.ravel(),
-                peak_intensities=(shares * phase.peak_intensities).ravel(),
+                peak_intensities=intensities.ravel(),
                 **{name: np.tile(b, len(centres)) for name, b in broadening.items()},
             )
-            # the widths at the main wavelength
             widths = self.irf.calculate_peak_widths(centres[0], **broadening)
-            phase.peak_fwhm = widths[0] if isinstance(widths, tuple) else widths
+            fwhm = np.asarray(widths[0] if isinstance(widths, tuple) else widths)
+            for array in (pattern, fwhm):  # shared between calls
+                array.setflags(write=False)
+            return pattern, fwhm
+
+        cache = self._peak_cache.setdefault(k, {})
+        return reuse_if_unchanged(cache, tuple(inputs), calculate)
+
+    def _calculate_peaks(self, profile: Profile) -> None:
+        """Each phase's pattern (and peak widths) from its reflections"""
+        for k, phase in enumerate(profile.phases):
+            phase.pattern_intensity, phase.peak_fwhm = self._phase_peaks(profile, k)
 
     def _build_profile(self) -> Profile:
         """Every phase's reflections at their Bragg angles (plus the zero
