@@ -62,7 +62,7 @@ class Atom(XRPDBaseModel):
 
     label: str  # eg. Si1
     element: str  # eg. Si
-    # fractional coordinates
+    # fractional coordinates, kept within the unit cell (see _within_cell)
     x: Parameter = Parameter(0.0, refine=False)
     y: Parameter = Parameter(0.0, refine=False)
     z: Parameter = Parameter(0.0, refine=False)
@@ -77,6 +77,16 @@ class Atom(XRPDBaseModel):
     # the site symmetry's projector for U (see constrain_special_positions),
     # set by the Structure; None until then
     _u_projector: np.ndarray | None = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def _within_cell(self) -> "Atom":
+        """Bound x, y and z to [0, 1], however they were set, and move a
+        coordinate outside them (eg. -0.25 from a cif) in by whole cells"""
+        for parameter in (self.x, self.y, self.z):
+            parameter.bounds = [0, 1]
+            if not parameter.is_constrained and not 0 <= parameter.value <= 1:
+                parameter.set_value(parameter.value % 1)
+        return self
 
     @model_validator(mode="after")
     def _constrain_u_when_set(self) -> "Atom":

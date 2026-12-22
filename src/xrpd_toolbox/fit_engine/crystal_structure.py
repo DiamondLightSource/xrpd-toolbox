@@ -791,8 +791,14 @@ class Structure(RefinementBaseModel):
 
 def _atom(site: dict[str, Any]) -> Atom:
     """An Atom from a site read from a cif (see read_cif)"""
-    atom = Atom(label=site["label"], element=site["element"])
-    for name in ("x", "y", "z", "b_iso", "occupancy"):
+    atom = Atom(
+        label=site["label"],
+        element=site["element"],
+        x=Parameter(site["x"], refine=False),
+        y=Parameter(site["y"], refine=False),
+        z=Parameter(site["z"], refine=False),
+    )
+    for name in ("b_iso", "occupancy"):
         getattr(atom, name).set_value(site[name])
     if site["u_aniso"] is not None:
         atom.u_aniso = ParameterArray.from_array(site["u_aniso"], refine=False)
