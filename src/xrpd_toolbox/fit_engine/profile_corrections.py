@@ -115,12 +115,15 @@ class SurfaceRoughness(ProfileCorrection):
     """Surface roughness of a flat plate (Bragg-Brentano) sample (Suortti, see
     surface_roughness), which reduces low-angle intensities most. Strongly
     correlated with B_iso: a rough, strongly absorbing sample otherwise
-    refines B too low (even to 0). Starts smooth (q = 0)."""
+    refines B too low (even to 0). Starts almost smooth: q just inside its
+    bound, not on it (q = 0), where least squares' steps (scaled by the
+    distance to the bound) barely move it, so the refinement stops or crawls
+    depending on where it started."""
 
     correction_type: Literal["surface_roughness"] = "surface_roughness"
 
     p: Parameter = Parameter(value=0.5, bounds=[0, 1])
-    q: Parameter = Parameter(value=0, bounds=[0, np.inf])
+    q: Parameter = Parameter(value=0.01, bounds=[0, np.inf])
 
     def correct_intensities(
         self, bragg_two_theta: np.ndarray, peak_intensities: np.ndarray

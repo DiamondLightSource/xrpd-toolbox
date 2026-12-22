@@ -76,23 +76,25 @@ def test_surface_roughness():
     )
 
 
-def test_surface_roughness_starts_smooth_and_corrects_the_intensities():
+def test_surface_roughness_starts_inside_its_bound_and_corrects_the_intensities():
     def intensities(model: PatternRefinement) -> np.ndarray:
         model.calculate_profile()
         assert model.profile is not None
         return model.profile.phases[0].peak_intensities
 
     roughness = SurfaceRoughness()
-    smooth = intensities(make_model(corrections=[]))
+    start = float(roughness.q)
+    assert 0 < start < 0.1  # almost smooth, off its bound
     model = make_model(corrections=[roughness])
-    np.testing.assert_allclose(intensities(model), smooth)
-
-    roughness.q.value = 0.5
-    assert model.profile is not None
-    theta = np.radians(model.profile.phases[0].bragg_two_theta / 2)
-    np.testing.assert_allclose(
-        intensities(model), smooth * surface_roughness(theta, 0.5, 0.5)
-    )
+    intensities(model)  # the scale is estimated on the first calculation
+    roughness.q.value = 0
+    smooth = intensities(model)
+    for q in (start, 0.5):
+        roughness.q.value = q
+        rough = intensities(model)
+        assert model.profile is not None
+        theta = np.radians(model.profile.phases[0].bragg_two_theta / 2)
+        np.testing.assert_allclose(rough, smooth * surface_roughness(theta, 0.5, q))
 
 
 def make_model(
