@@ -46,7 +46,11 @@ def _form_factor_coefficients(
 
 
 def calculate_form_factor(elements: Collection[str], s: np.ndarray) -> np.ndarray:
-    a, c, b = _form_factor_coefficients(tuple(str(el) for el in elements))
+    """Cromer-Mann form factors f(s), (s, atom): calculated once per element
+    (a unit cell holds many copies of each), then given to its atoms"""
+    names = [str(el) for el in elements]
+    unique, element_of_atom = np.unique(names, return_inverse=True)
+    a, c, b = _form_factor_coefficients(tuple(unique))
 
     s2 = s**2  # (s,)
 
@@ -54,7 +58,7 @@ def calculate_form_factor(elements: Collection[str], s: np.ndarray) -> np.ndarra
 
     ff = np.sum(a[None, :, :] * exp_term, axis=2) + c[None, :]
 
-    return ff  # (n_atoms, s)
+    return ff[:, element_of_atom]  # (s, n_atoms)
 
 
 # @njit()
