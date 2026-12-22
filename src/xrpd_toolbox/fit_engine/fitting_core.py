@@ -69,10 +69,8 @@ AUTO_THREADS: tuple[tuple[int, int], ...] = (
 AUTO_MAX_THREADS = 4
 
 # least_squares stops when a step lowers the cost by less than this fraction
-# (see Model.refine_model). Rietveld programs stop at ~1e-4 to 1e-5; SciPy's
-# default, 1e-8, kept refining poorly determined parameters for hundreds of
-# iterations (eg. 7x longer for the silicon example, to the same GoF)
-REFINE_FTOL = 1e-6
+# 1e-3 is == to gsas2
+REFINE_FTOL = 1e-4
 
 
 def auto_threads(n_parameters: int) -> int:
