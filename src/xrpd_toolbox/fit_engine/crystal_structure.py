@@ -51,6 +51,7 @@ from xrpd_toolbox.fit_engine.reflections import (
     filter_hkl_by_q,
     hkl_bounds,
     hkl_laue_reduction,
+    laue_canonical,
     peak_groups,
     sum_peak_groups,
 )
@@ -166,6 +167,24 @@ def structure_factors(
     )
 
 
+@array_cache()
+def symmetry_orbits(
+    hkl: np.ndarray, rotations: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """The sets of reflections in hkl equivalent by the rotations and
+    Friedel's law (see laue_canonical): the index in hkl of one of each set,
+    and the set of each reflection. Their |F| are equal (without anomalous
+    scattering), so F need only be calculated once per set. Cached: they
+    depend on the reflections, not on the cell"""
+    _, first, orbit = np.unique(
+        laue_canonical(hkl, np.unique(rotations, axis=0)),
+        axis=0,
+        return_index=True,
+        return_inverse=True,
+    )
+    return read_only(first), read_only(orbit.ravel())
+
+
 def sorted_reflections(
     reciprocal_lattice_matrix: np.ndarray,
     rotations: np.ndarray,
@@ -211,6 +230,9 @@ class ReflectionGeometry(NamedTuple):
     and per peak (see reflections.peak_groups):
 
         order, group_starts, two_theta, peak_hkl
+
+    and one reflection of each set of equivalents, orbit_hkl and orbit_q,
+    with the set each reflection is in, orbit (see symmetry_orbits)
     """
 
     hkl: np.ndarray
@@ -222,6 +244,9 @@ class ReflectionGeometry(NamedTuple):
     group_starts: np.ndarray
     two_theta: np.ndarray
     peak_hkl: tuple[np.ndarray, ...]
+    orbit_hkl: np.ndarray
+    orbit_q: np.ndarray
+    orbit: np.ndarray
 
 
 @array_cache()
@@ -232,8 +257,10 @@ def reflection_geometry(
     wavelength: float,
     mode: CrystalType,
     laue_reduce: bool,
+    two_theta_max: float = 180.0,
 ) -> ReflectionGeometry:
-    """The reflections with |Q| <= 4 pi / wavelength, their positions and
+    """The reflections up to two_theta_max (degrees; |Q| <= 4 pi / wavelength
+    at 180), their positions and
     how they merge into peaks: a function of its arguments only, so its result
     can be reused while they are unchanged (see Structure.calculate_reflections).
 
@@ -253,7 +280,7 @@ def reflection_geometry(
         lattice_matrix,
         rotations,
         translations,
-        q_max=4 * np.pi / wavelength,
+        q_max=4 * np.pi * np.sin(np.radians(min(two_theta_max, 180) / 2)) / wavelength,
         laue_reduce=laue_reduce,
     )
 
@@ -269,6 +296,8 @@ def reflection_geometry(
     # overlaps such as Si 333 / 511) make one peak
     order, group_starts, two_theta, peak_hkl = peak_groups(np.degrees(2 * theta), hkl)
 
+    first, orbit = symmetry_orbits(hkl, rotations)
+
     for array in (hkl, q, multiplicity, lorentz, order, group_starts):
         read_only(array)
     for array in (two_theta, *peak_hkl):
@@ -283,6 +312,9 @@ def reflection_geometry(
         group_starts,
         two_theta,
         tuple(peak_hkl),
+        read_only(hkl[first]),
+        read_only(q[first]),
+        orbit,
     )
 
 
@@ -529,8 +561,10 @@ class Structure(RefinementBaseModel):
         mode: CrystalType = "powder",
         radiation: str = "xray",
         multiplicity_method: bool = False,
+        two_theta_max: float = 180.0,
     ) -> "CalculatedReflections":
-        """The reflections, merged into peaks: see CalculatedReflections.
+        """The reflections up to two_theta_max (degrees), merged into peaks:
+        see CalculatedReflections.
 
         Intensities include the Lorentz factor for powders, but no instrument
         or sample corrections (polarisation, absorption...): see
@@ -548,17 +582,19 @@ class Structure(RefinementBaseModel):
             float(wavelength),
             mode,
             mode == "powder" and multiplicity_method,
+            float(two_theta_max),
         )
         positions, occupancies, b_iso, elements = self.expanded_atoms()
 
+        # once per set of equivalents (see symmetry_orbits): only |F| is used
         structure_factor = structure_factors(
-            geometry.hkl,
+            geometry.orbit_hkl,
             positions,
             occupancies,
             b_iso,
             elements,
-            geometry.q,
-        )
+            geometry.orbit_q,
+        )[geometry.orbit]
 
         # |F|^2 of each reflection, times its multiplicity (1 unless the
         # equivalents were reduced to one with multiplicity_method)

@@ -34,6 +34,7 @@ from xrpd_toolbox.fit_engine.intensity_corrections import (
     surface_roughness,
 )
 from xrpd_toolbox.fit_engine.profile import PhaseProfile, Profile
+from xrpd_toolbox.utils.caching import array_cache, read_only
 
 
 class ProfileCorrection(Component):
@@ -181,15 +182,27 @@ def cos_to_axis(
     hkl of every peak, in order) and the normal to the planes axis, with
     where each peak's reflections start and how many it has: a per-reflection
     quantity f becomes per peak with np.add.reduceat(f, starts) / counts"""
-    matrix = phase.reciprocal_lattice_matrix
-    normal = np.asarray(axis, dtype=float) @ matrix
-    q = np.concatenate(phase.hkl) @ matrix
+    cos_alpha = axis_cosines(
+        np.concatenate(phase.hkl),
+        phase.reciprocal_lattice_matrix,
+        np.asarray(axis, dtype=float),
+    )
+    counts = np.fromiter(map(len, phase.hkl), dtype=int, count=len(phase.hkl))
+    starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
+    return cos_alpha, starts, counts
+
+
+@array_cache()
+def axis_cosines(hkl: np.ndarray, matrix: np.ndarray, axis: np.ndarray) -> np.ndarray:
+    """|cos| of the angle between each reflection's scattering vector (hkl @
+    matrix, the reciprocal lattice vectors as rows) and the normal to the
+    planes axis. Cached (see array_cache): it changes only with the cell"""
+    normal = axis @ matrix
+    q = hkl @ matrix
     cos_alpha = np.abs(q @ normal) / (
         np.linalg.norm(q, axis=1) * np.linalg.norm(normal)
     )
-    counts = np.array([len(h) for h in phase.hkl])
-    starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
-    return np.minimum(cos_alpha, 1), starts, counts
+    return read_only(np.minimum(cos_alpha, 1))
 
 
 class Microstructure(ProfileCorrection):

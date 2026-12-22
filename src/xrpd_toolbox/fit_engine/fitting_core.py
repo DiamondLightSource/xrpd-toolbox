@@ -38,6 +38,7 @@ from xrpd_toolbox.core import (
     LINK_PATHS,
     Parameter,
     ParameterArray,
+    ParameterTable,
     XRPDBaseModel,
     XYEData,
 )
@@ -122,6 +123,25 @@ def _iter_leaves(
             yield from _iter_leaves(item, path + (key,))
 
 
+def _settings(value: Any) -> Any:
+    """value as a hashable cache key (see RefinementBaseModel.cache_key)"""
+    if isinstance(value, Parameter):
+        return value.value
+    if isinstance(value, ParameterArray):
+        return tuple(np.asarray(value, dtype=float).tolist())
+    if isinstance(value, RefinementBaseModel):
+        return value.cache_key()
+    if isinstance(value, XRPDBaseModel):
+        return type(value), value.model_dump_json()
+    if isinstance(value, list | tuple):
+        return tuple(_settings(item) for item in value)
+    if isinstance(value, dict):
+        return tuple((key, _settings(item)) for key, item in value.items())
+    if isinstance(value, np.ndarray):
+        return value.shape, value.dtype.str, value.tobytes()
+    return value
+
+
 # class RefinementBaseModel(XRPDBaseModel, extra="allow"):
 # ^ dont do this unless you want serualisation to get messy
 class RefinementBaseModel(XRPDBaseModel):
@@ -135,6 +155,15 @@ class RefinementBaseModel(XRPDBaseModel):
 
     def path_to_string(self, path) -> str:
         return path_to_string(path)
+
+    def cache_key(self) -> tuple:
+        """The model's type and every field's value (a Parameter's value, a
+        sub-model's cache_key...), hashable: what its calculations depend on,
+        to cache them by (see array_cache)"""
+        return (
+            type(self),
+            *(_settings(getattr(self, n)) for n in type(self).model_fields),
+        )
 
     def iter_leaves(
         self, prefix=()
@@ -429,6 +458,14 @@ class Model(RefinementBaseModel, Generic[ModelDataVar]):
         default."""
         return []
 
+    def linear_derivatives(self) -> list[tuple[Parameter | ParameterArray, np.ndarray]]:
+        """d(calculate_profile)/d(parameter) for parameters the profile is
+        linear in (eg. background coefficients): a column for a Parameter, a
+        (points, n) block for a ParameterArray, independent of every parameter.
+        refine_model uses them in place of finite differences. None by
+        default."""
+        return []
+
     def peak_positions(self) -> np.ndarray | None:
         """Positions (in data x units) to mark as peak ticks on refinement plots.
 
@@ -695,6 +732,44 @@ def _covariance(result: optimize.OptimizeResult, n_points: int) -> np.ndarray | 
     return inverse * sum_squares / degrees_of_freedom
 
 
+def _exact_columns(
+    model: Model, table: ParameterTable, scale: np.ndarray
+) -> dict[int, np.ndarray]:
+    """scale * d(profile)/d(x[j]) by position j in the refined values, for
+    those the model knows exactly (see Model.linear_derivatives) and no
+    constraint depends on"""
+    position = {row: j for j, row in enumerate(table.free.tolist())}
+    sources = {
+        source.row
+        for constraint in table.constraints
+        for source in constraint.sources
+        if isinstance(source, Parameter)
+    }
+    columns: dict[int, np.ndarray] = {}
+    for leaf, block in model.linear_derivatives():
+        if isinstance(leaf, ParameterArray):
+            rows = leaf.storage.start + np.arange(leaf.storage.length)
+            block = np.asarray(block).reshape(len(scale), -1)
+        else:
+            rows, block = np.array([leaf.row]), np.asarray(block).reshape(-1, 1)
+        for row, column in zip(rows.tolist(), block.T, strict=True):
+            if row in position and row not in sources:
+                columns[position[row]] = scale * column
+    return columns
+
+
+def _steps(x: np.ndarray, lower: np.ndarray, upper: np.ndarray) -> np.ndarray:
+    """least_squares' 2-point finite-difference steps: sqrt(eps) relative,
+    away from a bound that a forward step would cross"""
+    h = (
+        np.sqrt(np.finfo(float).eps)
+        * np.where(x >= 0, 1.0, -1.0)
+        * np.maximum(1.0, np.abs(x))
+    )
+    crosses = (x + h > upper) | (x + h < lower)
+    return np.where(crosses, -h, h)
+
+
 def refine_model(model: Model, *args: Any, **kwargs: Any):
     """model.refine_model(...), see Model.refine_model"""
     return model.refine_model(*args, **kwargs)
@@ -767,6 +842,8 @@ def _refine(
         table.set_free(x)
         model.after_iteration()
 
+    last: dict[str, np.ndarray] = {}
+
     def _evaluate(x: np.ndarray) -> np.ndarray:
         table.set_free(x)
         if step_time is not None and step_time > 0:
@@ -782,7 +859,30 @@ def _refine(
         y_calc = model.calculate_profile()
         if print_every > 0 and step % print_every == 0:
             _print_step(y_calc, x)
-        return (y_obs - np.asarray(y_calc, dtype=float)) * sqrt_weights
+        last["x"] = x.copy()
+        last["residual"] = (y_obs - np.asarray(y_calc, dtype=float)) * sqrt_weights
+        return last["residual"]
+
+    # columns of the Jacobian known exactly (see Model.linear_derivatives), by
+    # position in x; the rest by finite differences
+    exact = _exact_columns(model, table, -sqrt_weights)
+    numeric = np.setdiff1d(np.arange(n_parameters), list(exact))
+
+    def _jacobian(x: np.ndarray) -> np.ndarray:
+        """least_squares' 2-point finite differences, but for exact columns"""
+        same = "x" in last and np.array_equal(last["x"], x)
+        residual = last["residual"] if same else _evaluate(x)
+        jacobian = np.empty((len(residual), n_parameters))
+        for j, column in exact.items():
+            jacobian[:, j] = column
+        for j, h in zip(
+            numeric, _steps(x[numeric], lower[numeric], upper[numeric]), strict=True
+        ):
+            shifted = x.copy()
+            shifted[j] += h
+            jacobian[:, j] = (_evaluate(shifted) - residual) / (shifted[j] - x[j])
+        table.set_free(x)
+        return jacobian
 
     def _print_step(y_calc: np.ndarray, x: np.ndarray) -> None:
         """The fit statistics, and with verbose the refined values"""
@@ -833,6 +933,7 @@ def _refine(
                 # background ~1e3, peak amplitudes ~1e8), so scale each by its
                 # sensitivity; with x_scale=1 trf takes poor steps
                 "x_scale": "jac",
+                "jac": _jacobian,
                 **kwargs,
             }
 

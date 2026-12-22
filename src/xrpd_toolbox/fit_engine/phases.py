@@ -82,6 +82,11 @@ def _empty_pattern(data: ScatteringData) -> np.ndarray:
     return np.zeros_like(data.x, dtype=float)
 
 
+# peaks this far (degrees 2theta) outside the data are indexed too: their
+# tails reach into it
+INDEX_MARGIN = 1.0
+
+
 class RietveldPhase(Phase):
     """A phase of known crystal structure, and its scale factor, which sets
     how strongly it diffracts: the amount of each phase follows from the
@@ -110,10 +115,15 @@ class RietveldPhase(Phase):
         return self.structure.cell_mass * self.structure.volume
 
     def phase_profile(self, data: ScatteringData, zero_offset: float) -> PhaseProfile:
+        # only reflections whose peaks can reach the data (see INDEX_MARGIN)
         reflections = self.structure.calculate_reflections(
-            data.wavelength, radiation=data.radiation.kind
+            data.wavelength,
+            radiation=data.radiation.kind,
+            two_theta_max=float(np.max(data.x)) + INDEX_MARGIN,
         )
-        return PhaseProfile(
+        # built for every evaluation of a refinement, from arrays of matching
+        # lengths: unvalidated
+        return PhaseProfile.model_construct(
             name=self.name,
             hkl=reflections.hkl,
             bragg_two_theta=reflections.two_theta,
@@ -124,11 +134,6 @@ class RietveldPhase(Phase):
             pattern_intensity=_empty_pattern(data),
             reciprocal_lattice_matrix=self.structure.reciprocal_lattice_matrix(),
         )
-
-
-# peaks this far (degrees 2theta) outside the data are indexed too: their
-# tails reach into it
-INDEX_MARGIN = 1.0
 
 
 class HklPeaks(NamedTuple):
@@ -368,7 +373,9 @@ class HklPhase(Phase):
         structure_factors = np.sqrt(
             intensities * volume**2 / (multiplicities * lorentz)
         )
-        return PhaseProfile(
+        # built for every evaluation of a refinement, from arrays of matching
+        # lengths: unvalidated
+        return PhaseProfile.model_construct(
             name=self.name,
             hkl=list(hkl),
             bragg_two_theta=two_theta,

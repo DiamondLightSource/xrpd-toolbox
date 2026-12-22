@@ -501,6 +501,11 @@ class PatternRefinement(Model[ScatteringData]):
 
         return profile
 
+    def linear_derivatives(self) -> list[tuple[Parameter | ParameterArray, np.ndarray]]:
+        """The background's (see Background.derivatives): the pattern is
+        background + peaks"""
+        return self.background.derivatives(self.data.x)
+
     def extracted_parameters(self) -> list[Parameter | ParameterArray]:
         """The intensities of every "le_bail" HklPhase: extracted from the
         data (those set to refine), never refined by least squares"""

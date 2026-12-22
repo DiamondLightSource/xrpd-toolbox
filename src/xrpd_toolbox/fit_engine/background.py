@@ -39,14 +39,17 @@ def fit_under_peaks(
     y = np.asarray(y, dtype=float)
     noise = point_to_point_noise(y)
     tolerance = 1e-3 * noise + 1e-12 * float(np.max(np.abs(y), initial=0.0))
+    # the least-squares fit to the same basis every time: factorised once, with
+    # the singular-value cut-off of lstsq's rcond=None
+    inverse = np.linalg.pinv(basis, rtol=max(basis.shape) * np.finfo(float).eps)
     target = y
-    coefficients = np.linalg.lstsq(basis, target, rcond=None)[0]
+    coefficients = inverse @ target
     for _ in range(max_iterations):
         capped = np.minimum(y, basis @ coefficients + noise)
         if np.max(np.abs(capped - target), initial=0.0) <= tolerance:
             break
         target = capped
-        coefficients = np.linalg.lstsq(basis, target, rcond=None)[0]
+        coefficients = inverse @ target
     return coefficients
 
 
@@ -76,6 +79,15 @@ class Background(Component):
         raise NotImplementedError(
             "Must implement estimate method in Background subclass"
         )
+
+    def derivatives(
+        self, x: np.ndarray
+    ) -> list[tuple[Parameter | ParameterArray, np.ndarray]]:
+        """d(background)/d(parameter) at each x, for parameters it is linear in:
+        a column for a Parameter, a (x, n) block for a ParameterArray. They
+        don't depend on any parameter, so a refinement uses them in place of
+        finite differences (see Model.linear_derivatives). None by default"""
+        return []
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
         return self.calculate(x)
@@ -141,6 +153,29 @@ def chebyshev_polynomials(x: np.ndarray, degree: int) -> np.ndarray:
     return read_only(np.polynomial.chebyshev.chebvander(x, degree))
 
 
+def scale_to_unit(
+    x: np.ndarray, x_min: float | None, x_max: float | None
+) -> np.ndarray:
+    """x mapped linearly from [x_min, x_max] onto [-1, 1] (x as it is if
+    either is None)"""
+    if x_min is None or x_max is None:
+        return x
+    return 2.0 * (x - x_min) / (x_max - x_min) - 1.0
+
+
+@array_cache(maxsize=4)
+def chebyshev_series(
+    x: np.ndarray, x_min: float | None, x_max: float | None, coefficients: np.ndarray
+) -> np.ndarray:
+    """sum_n coefficients[n] T_n at each x, mapped from [x_min, x_max] onto
+    [-1, 1] (see scale_to_unit). Cached (see array_cache): during a refinement
+    the background is the same for every step that moves anything else"""
+    polynomials = chebyshev_polynomials(
+        scale_to_unit(x, x_min, x_max), len(coefficients) - 1
+    )
+    return read_only(polynomials @ coefficients)
+
+
 class ChebyshevBackground(Background):
     """This describes a Chebyshev polynomial background - GSAS style
 
@@ -159,15 +194,27 @@ class ChebyshevBackground(Background):
     x_max: float | None = None
 
     def _scale_x(self, x: np.ndarray) -> np.ndarray:
-        if self.x_min is None or self.x_max is None:
-            return x
-        return 2.0 * (x - self.x_min) / (self.x_max - self.x_min) - 1.0
+        return scale_to_unit(x, self.x_min, self.x_max)
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
+        return chebyshev_series(
+            np.asarray(x, dtype=float),
+            self.x_min,
+            self.x_max,
+            np.asarray(self.coefficients, dtype=float),
+        )
+
+    def derivatives(
+        self, x: np.ndarray
+    ) -> list[tuple[Parameter | ParameterArray, np.ndarray]]:
+        """The polynomials T_0 ... T_degree: d(background)/d(coefficients)"""
         scaled = self._scale_x(np.asarray(x, dtype=float))
-        degree = len(self.coefficients) - 1
-        polynomials = chebyshev_polynomials(scaled, degree)
-        return polynomials @ np.asarray(self.coefficients, dtype=float)
+        return [
+            (
+                self.coefficients,
+                chebyshev_polynomials(scaled, len(self.coefficients) - 1),
+            )
+        ]
 
     def add_coefficient(self, new_value: int | float = 0, refine: bool = True):
         self.coefficients.append(new_value, refine=refine)

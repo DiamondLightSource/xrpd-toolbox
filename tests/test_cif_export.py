@@ -35,10 +35,13 @@ def test_a_written_cif_reads_back_the_same(cif: Path, tmp_path: Path):
             np.testing.assert_allclose(
                 read_atom.u_aniso.value, atom.u_aniso.value, atol=1e-6
             )
+    expected = structure.calculate_reflections(1.0).intensities
+    # absent reflections (eg. Si 222) are rounding noise, ~1e-30
     np.testing.assert_allclose(
         read.calculate_reflections(1.0).intensities,
-        structure.calculate_reflections(1.0).intensities,
+        expected,
         rtol=1e-5,
+        atol=1e-12 * np.max(expected),
     )
 
 

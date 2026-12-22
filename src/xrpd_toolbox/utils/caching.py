@@ -49,14 +49,20 @@ class _ArrayKey:
 
 class _ModelKey:
     """A pydantic model (eg. an IRF) as a cache key: equal to another of the
-    same type with the same settings (model_dump_json), as they were when
-    the key was made"""
+    same type with the same settings, as they were when the key was made: its
+    cache_key() if it has one (eg. a RefinementBaseModel's, much cheaper),
+    else its model_dump_json"""
 
     __slots__ = ("model", "_settings")
 
     def __init__(self, model: BaseModel) -> None:
         self.model = model
-        self._settings = (type(model), model.model_dump_json())
+        cache_key = getattr(model, "cache_key", None)
+        self._settings = (
+            cache_key()
+            if callable(cache_key)
+            else (type(model), model.model_dump_json())
+        )
 
     def __hash__(self) -> int:
         return hash(self._settings)
