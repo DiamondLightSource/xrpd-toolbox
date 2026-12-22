@@ -137,6 +137,20 @@ _SYSTEM_CENTRINGS: dict[CrystalSystem, tuple[str, ...]] = {
 # a solution is good (and the monoclinic search is skipped) above this M20
 GOOD_FIGURE_OF_MERIT = 10.0
 
+# and the monoclinic search is skipped above this M20 (with at most one line
+# unindexed): a large cell of higher symmetry can reach GOOD_FIGURE_OF_MERIT
+SKIP_MONOCLINIC_MERIT = 20.0
+
+# how far a peak is from its line, as a fraction of its tolerance (the
+# standard deviation): the right cells of opXRD patterns are ~0.15 off on average
+POSITION_ERROR = 0.25
+
+# the trial cells are first ranked on how many of this many lines they index
+TRIAL_JUDGED = 12
+
+# the fraction of the lines that are another phase's (or not peaks at all)
+IMPURITY_FRACTION = 0.05
+
 # the largest believable peak shifts (degrees 2theta): zero offset, and a
 # flat plate's displacement. Beyond them a shift is fitting the wrong cell
 MAX_SHIFTS = (0.5, 1.0)
@@ -375,6 +389,12 @@ class _System:
     basis_index: int
     # params that are the same cell when swapped (eg. orthorhombic A, B, C)
     interchangeable: bool = False
+    # the trial cells index the trial lines with hkl up to this (or what a
+    # cell up to max_cell_edge needs, if less): more costs more with more params
+    check_index: int = 4
+    # and may miss this many of the trial lines (impurities' or other
+    # phases'): more makes many more trials with more params
+    max_missed: int = 1
 
     def hkl(self, h_max: int, k_max: int, l_max: int) -> np.ndarray:
         ranges = [
@@ -391,7 +411,14 @@ def _squares(*columns: np.ndarray) -> np.ndarray:
 
 _SYSTEMS: dict[CrystalSystem, _System] = {
     "cubic": _System(
-        "cubic", 1, lambda m: _squares((m**2).sum(axis=1)), (False, False, False), 4, 5
+        "cubic",
+        1,
+        lambda m: _squares((m**2).sum(axis=1)),
+        (False, False, False),
+        4,
+        5,
+        check_index=12,
+        max_missed=2,
     ),
     "hexagonal": _System(
         "hexagonal",
@@ -402,6 +429,8 @@ _SYSTEMS: dict[CrystalSystem, _System] = {
         (True, True, False),
         6,
         3,
+        check_index=12,
+        max_missed=2,
     ),
     "tetragonal": _System(
         "tetragonal",
@@ -410,6 +439,8 @@ _SYSTEMS: dict[CrystalSystem, _System] = {
         (False, False, False),
         6,
         3,
+        check_index=12,
+        max_missed=2,
     ),
     "orthorhombic": _System(
         "orthorhombic",
@@ -419,6 +450,7 @@ _SYSTEMS: dict[CrystalSystem, _System] = {
         7,
         2,
         interchangeable=True,
+        check_index=6,
     ),
     "monoclinic": _System(
         "monoclinic",
@@ -604,12 +636,11 @@ def _trial_params(
     q2: np.ndarray,
     tolerance: np.ndarray,
     max_cell_edge: float,
-    max_missed: int = 1,
 ) -> np.ndarray:
     """The distinct cells that put n of the lines q2 (the first
     system.trial_lines of them) at n distinct basis hkl (n = the number of
-    params), and index all but max_missed of the others of those lines,
-    shape (trials, n)"""
+    params), and index all but system.max_missed of the others of those
+    lines, shape (trials, n)"""
     n = system.n_params
     basis = _basis(system)
     lines = q2[: system.trial_lines]
@@ -621,8 +652,10 @@ def _trial_params(
     matrices = basis[rows]  # (P, n, n)
     usable = np.abs(np.linalg.det(matrices)) > 1e-9
     inverses = np.linalg.inv(matrices[usable])
-    # low index hkl: enough to index the first few lines of any plausible cell
-    small = np.unique(system.coefficients(system.hkl(4, 4, 4)), axis=0)
+    # the hkl that can index those lines in a cell up to max_cell_edge
+    m = int(np.ceil(max_cell_edge * np.sqrt(lines[-1] + tolerance[-1])))
+    m = min(m, system.check_index)
+    small = np.unique(system.coefficients(system.hkl(m, m, m)), axis=0)
 
     kept = []
     for combination in itertools.combinations(range(len(lines)), n):
@@ -630,11 +663,12 @@ def _trial_params(
         params = params[_plausible(system.name, params, max_cell_edge)]
         if len(params) == 0:
             continue
-        calculated = params @ small.T  # (P, R)
-        missed = np.zeros(len(params), dtype=int)
-        for line, tol in zip(lines, tolerance, strict=True):
-            missed += ~(np.abs(calculated - line) <= tol).any(axis=1)
-        kept.append(params[missed <= max_missed])
+        for part in np.array_split(params, -(-len(params) * len(small) // 10**7)):
+            calculated = part @ small.T  # (P, R)
+            missed = np.zeros(len(part), dtype=int)
+            for line, tol in zip(lines, tolerance, strict=True):
+                missed += ~(np.abs(calculated - line) <= tol).any(axis=1)
+            kept.append(part[missed <= system.max_missed])
     if not kept:
         return np.zeros((0, n))
     return _unique(system, np.concatenate(kept))
@@ -657,14 +691,14 @@ def _plausible(
     return positive & (smallest > 1 / max_cell_edge**2)
 
 
-def _unique(system: _System, p: np.ndarray) -> np.ndarray:
-    """The distinct cells of p (to 0.1%)"""
+def _unique(system: _System, p: np.ndarray, rtol: float = 0.001) -> np.ndarray:
+    """The distinct cells of p (to about rtol), the first of each in order"""
     key = np.log(np.abs(p) + 1e-12)
     if system.interchangeable:
         key = np.sort(key, axis=1)
     if system.name == "monoclinic":
         key[:, 3] = np.log(np.abs(p[:, 3]) + 1e-6)
-    _, first = np.unique(np.round(key, 3), axis=0, return_index=True)
+    _, first = np.unique(np.round(key / rtol), axis=0, return_index=True)
     return p[np.sort(first)]
 
 
@@ -685,22 +719,38 @@ def _count_indexed(
     tolerance: np.ndarray,
     chunk: int = 2000,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """For each cell of p: how many of the lines q2 it indexes, and how many
-    hkl it puts below the last of them"""
-    indexed = np.zeros(len(p), dtype=int)
-    predicted = np.zeros(len(p), dtype=int)
-    q2_max = float(q2[-1] + tolerance[-1])
+    """For each line of q2 and cell of p, shape (lines, cells): whether the
+    cell indexes the line, and how many hkl it puts up to the line"""
+    indexed = np.zeros((len(q2), len(p)), dtype=bool)
+    predicted = np.zeros((len(q2), len(p)), dtype=int)
+    limits = q2 + tolerance
     for start in range(0, len(p), chunk):
         part = p[start : start + chunk]
-        rows = _grid(system, part, q2_max, cap=12)
+        rows = _grid(system, part, float(limits.max()), cap=12)
         calculated = rows @ part.T  # (R, T)
-        below = calculated <= q2_max
-        predicted[start : start + chunk] = below.sum(axis=0)
-        calculated = np.where(below, calculated, np.inf)
-        for line, tol in zip(q2, tolerance, strict=True):
-            hit = (np.abs(calculated - line) <= tol).any(axis=0)
-            indexed[start : start + chunk] += hit
+        for i, (line, tol) in enumerate(zip(q2, tolerance, strict=True)):
+            below = calculated <= limits[i]
+            predicted[i, start : start + chunk] = below.sum(axis=0)
+            hit = (np.abs(calculated - line) <= tol) & below
+            indexed[i, start : start + chunk] = hit.any(axis=0)
     return indexed, predicted
+
+
+def _ranked(
+    indexed: np.ndarray, predicted: np.ndarray, q2_max: float, tolerance: float
+) -> np.ndarray:
+    """The trial cells best first (see _count_indexed for indexed and
+    predicted), taking in turn from two rankings: most of the first
+    TRIAL_JUDGED lines indexed, then fewest lines predicted; and the evidence
+    of all the lines (as _line_evidence: a line indexed is worth more the
+    fewer lines are predicted, and one not indexed costs an impurity)"""
+    n = min(len(indexed), TRIAL_JUDGED)
+    first = np.lexsort((predicted[n - 1], -indexed[:n].sum(axis=0)))
+    worth = np.log(q2_max / (tolerance * np.maximum(predicted[-1], 1)))
+    evidence = indexed.sum(axis=0) * (worth - np.log(IMPURITY_FRACTION))
+    order = np.column_stack([first, np.argsort(-evidence, kind="stable")]).ravel()
+    _, seen = np.unique(order, return_index=True)
+    return order[np.sort(seen)]
 
 
 def _nearest(lines: np.ndarray, q2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -721,14 +771,33 @@ def _within_tolerance(
     return _nearest(np.sort(lines), q2)[1] <= tolerance
 
 
-def _count_distinct_lines(q2: np.ndarray, peaks: ObservedPeaks) -> int:
-    """How many lines q2 makes: those closer than the peaks' tolerance (at
-    that q2) can't be told apart"""
+def _count_distinct_lines(
+    q2: np.ndarray, peaks: ObservedPeaks, resolution: float = 1.0
+) -> int:
+    """How many lines q2 makes: those closer than resolution times the
+    peaks' tolerance (at that q2) can't be told apart"""
     q2 = np.sort(q2)
     if len(q2) < 2:
         return len(q2)
-    tolerance = np.interp(q2[1:], peaks.q2, peaks.q2_tolerance)
+    tolerance = resolution * np.interp(q2[1:], peaks.q2, peaks.q2_tolerance)
     return 1 + int((np.diff(q2) > tolerance).sum())
+
+
+def _line_evidence(
+    q2: np.ndarray, tolerance: np.ndarray, lines: np.ndarray, q2_max: float
+) -> np.ndarray:
+    """For each observed line q2: the log likelihood ratio of the cell (whose
+    lines up to q2_max are lines) to lines anywhere. A line is the cell's
+    (with probability 1 - IMPURITY_FRACTION), at one of its distinct lines
+    with a Gaussian error (POSITION_ERROR of its tolerance), or another
+    phase's, anywhere: so a line the cell doesn't index costs
+    log(IMPURITY_FRACTION), and lines closer than the error share theirs"""
+    distinct = np.unique(np.round(lines / q2_max, 9)) * q2_max
+    sigma = POSITION_ERROR * tolerance[:, None]
+    density = np.exp(-(((q2[:, None] - distinct) / sigma) ** 2) / 2) / sigma
+    density = density.sum(axis=1) / (np.sqrt(2 * np.pi) * max(len(distinct), 1))
+    cell = (1 - IMPURITY_FRACTION) * density * q2_max
+    return np.log(cell + IMPURITY_FRACTION)
 
 
 def _refine(
@@ -813,11 +882,16 @@ def _refine(
         # de Wolff's M from the lines indexed (score penalises the others)
         mean_error = float(np.mean(error[first][indexed[first]]))
         allowed_q2 = calculated[allowed]
-        n_predicted = _count_distinct_lines(allowed_q2[allowed_q2 <= q2_max], peaks)
+        below = allowed_q2[allowed_q2 <= q2_max]
+        n_predicted = _count_distinct_lines(below, peaks)
         merit = q2_max / (2 * max(mean_error, 1e-12) * max(n_predicted, 1))
         relative = (error / tol)[first][indexed[first]]
-        chance = 2 * tol[first][indexed[first]] * max(n_predicted, 1) / q2_max
-        score = float(np.sum(-np.log(chance) - relative**2 / 2))
+        gain = _line_evidence(corrected[first], tol[first], below, q2_max)
+        # the fitted params (and shifts) can put as many lines anywhere, from
+        # unindexed to indexed: only the lines beyond them are evidence
+        n_fitted = system.n_params + int(np.count_nonzero(shifts))
+        per_param = np.mean(gain[indexed[first]]) - np.log(IMPURITY_FRACTION)
+        score = float(np.sum(gain) - n_fitted * per_param)
         solution = CellSolution(
             system=system.name,
             params=p,
@@ -850,30 +924,18 @@ def _refine(
     return best
 
 
-def _is_new_cell(
-    system: _System, p: np.ndarray, others: list[np.ndarray], rtol: float
-) -> bool:
-    """Whether the cell p differs from every one of others by more than rtol"""
-    key = np.sort(p) if system.interchangeable else p
-    for other in others:
-        other_key = np.sort(other) if system.interchangeable else other
-        if np.allclose(key, other_key, rtol=rtol, atol=0):
-            return False
-    return True
-
-
 def index_peaks(
     peaks: ObservedPeaks,
     crystal_systems: Sequence[CrystalSystem] = CRYSTAL_SYSTEMS,
     n_lines: int = 20,
-    max_cell_edge: float = 25.0,
-    n_refined: int = 100,
+    max_cell_edge: float = 50.0,
+    n_refined: int = 1000,
     min_trial_intensity: float = 0.25,
 ) -> list[CellSolution]:
     """The best cell of each crystal system (highest symmetry first) that
     indexes the peaks, judged on their n_lines lowest angle ones and refined
     against all of them. Monoclinic is only searched if no other system
-    finds a good cell (GOOD_FIGURE_OF_MERIT, with at most a tenth of the
+    finds a very good cell (SKIP_MONOCLINIC_MERIT, with at most one of the
     lines unindexed). Peaks with a d-spacing over max_cell_edge (eg. the
     direct beam) can't be indexed by those cells, and are left out.
 
@@ -895,8 +957,7 @@ def index_peaks(
     solutions: list[CellSolution] = []
     for name in crystal_systems:
         if name == "monoclinic" and any(
-            s.figure_of_merit >= GOOD_FIGURE_OF_MERIT
-            and s.n_unindexed <= max(1, n_lines // 10)
+            s.figure_of_merit >= SKIP_MONOCLINIC_MERIT and s.n_unindexed <= 1
             for s in solutions
         ):
             logger.info("monoclinic: skipped, a cell of higher symmetry fits well")
@@ -908,19 +969,11 @@ def index_peaks(
         if len(trials) == 0:
             logger.info(f"{name}: no trial cells")
             continue
-        n_judged = min(n_lines, 12)
-        indexed, predicted = _count_indexed(
-            system, trials, q2[:n_judged], loose[:n_judged]
-        )
-        # most lines indexed, then fewest predicted
-        ranked = np.lexsort((predicted, -indexed))
-        # skipping those within 0.5% of one refined already
-        chosen: list[np.ndarray] = []
-        for i in ranked:
-            if len(chosen) == n_refined:
-                break
-            if _is_new_cell(system, trials[i], chosen, rtol=0.005):
-                chosen.append(trials[i])
+        indexed, predicted = _count_indexed(system, trials, q2, loose)
+        q2_max = float(q2[-1] + loose[-1])
+        ranked = _ranked(indexed, predicted, q2_max, 2 * float(np.mean(loose)))
+        # skipping those within 0.5% of one ranked higher
+        chosen = _unique(system, trials[ranked], rtol=0.005)[:n_refined]
         logger.info(f"{name}: refining the best {len(chosen)} of {len(trials)} cells")
         refined = [_refine(system, p, peaks, n_lines, n_lines) for p in chosen]
         best = max(refined, key=lambda s: s.score)
@@ -1147,7 +1200,7 @@ def index_pattern(
     data: ScatteringData,
     crystal_systems: Sequence[CrystalSystem] = CRYSTAL_SYSTEMS,
     n_lines: int = 20,
-    max_cell_edge: float = 25.0,
+    max_cell_edge: float = 50.0,
     peaks: ObservedPeaks | None = None,
 ) -> IndexingResult:
     """Index a pattern: find its peaks, the cell that indexes them, and the
