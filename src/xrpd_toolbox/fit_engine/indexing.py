@@ -49,6 +49,8 @@ left unindexed).
 """
 
 import itertools
+import logging
+import time
 import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -92,6 +94,8 @@ from xrpd_toolbox.fit_engine.radiation import LabXray
 from xrpd_toolbox.fit_engine.reflections import allowed_hkl_box, laue_canonical
 from xrpd_toolbox.fit_engine.scattering_data import ScatteringData
 from xrpd_toolbox.utils.unit_conversion import q_space_to_d, two_theta_to_q
+
+logger = logging.getLogger(__name__)
 
 # highest symmetry first: the order they are preferred in
 CRYSTAL_SYSTEMS: tuple[CrystalSystem, ...] = (
@@ -571,6 +575,17 @@ class CellSolution(NamedTuple):
     def cell(self) -> tuple[float, ...]:
         return _cell(self.system, self.params)
 
+    def summary(self) -> str:
+        """eg. cubic F a=5.4307 b=5.4307 c=5.4307 Å α=90.00 β=90.00 γ=90.00°,
+        M20 = 85.2, 0 unindexed"""
+        a, b, c, alpha, beta, gamma = self.cell
+        return (
+            f"{self.system} {self.centring} a={a:.4f} b={b:.4f} c={c:.4f} Å "
+            f"α={alpha:.2f} β={beta:.2f} γ={gamma:.2f}°, "
+            f"M{self.n_lines} = {self.figure_of_merit:.1f}, "
+            f"{self.n_unindexed} unindexed"
+        )
+
 
 def _basis(system: _System) -> np.ndarray:
     """Distinct coefficient rows of the low index hkl the trial cells are
@@ -884,10 +899,14 @@ def index_peaks(
             and s.n_unindexed <= max(1, n_lines // 10)
             for s in solutions
         ):
+            logger.info("monoclinic: skipped, a cell of higher symmetry fits well")
             continue
+        start = time.perf_counter()
+        logger.info(f"{name}: making trial cells")
         system = _SYSTEMS[name]
         trials = _trial_params(system, q2[strong], loose[strong], max_cell_edge)
         if len(trials) == 0:
+            logger.info(f"{name}: no trial cells")
             continue
         n_judged = min(n_lines, 12)
         indexed, predicted = _count_indexed(
@@ -902,6 +921,7 @@ def index_peaks(
                 break
             if _is_new_cell(system, trials[i], chosen, rtol=0.005):
                 chosen.append(trials[i])
+        logger.info(f"{name}: refining the best {len(chosen)} of {len(trials)} cells")
         refined = [_refine(system, p, peaks, n_lines, n_lines) for p in chosen]
         best = max(refined, key=lambda s: s.score)
         params = best.params
@@ -910,6 +930,8 @@ def index_peaks(
         # then against every peak, for the most accurate cell
         final = _refine(system, params, peaks, n_lines, len(peaks.q2))
         solutions.append(final if final.score >= best.score else best)
+        elapsed = time.perf_counter() - start
+        logger.info(f"{name}: {solutions[-1].summary()} ({elapsed:.1f} s)")
     return solutions
 
 
@@ -1133,6 +1155,7 @@ def index_pattern(
     settings)."""
     if peaks is None:
         peaks = find_peaks(data)
+    logger.info(f"Indexing {len(peaks.q2)} peaks")
     solutions = index_peaks(
         peaks,
         crystal_systems=crystal_systems,
@@ -1142,6 +1165,7 @@ def index_pattern(
     if not solutions:
         raise ValueError("No cell indexes the peaks")
     chosen = choose_solution(solutions)
+    logger.info(f"Chosen: {chosen.summary()}")
     if chosen.figure_of_merit < GOOD_FIGURE_OF_MERIT:
         warnings.warn(
             f"The best cell's figure of merit is low (M{chosen.n_lines} = "
@@ -1149,6 +1173,7 @@ def index_pattern(
             stacklevel=2,
         )
 
+    logger.info(f"Finding the {chosen.system} space group")
     candidates = determine_space_group(chosen.system, chosen.cell, peaks, chosen.shifts)
     best = candidates[0]
     equivalent = [
@@ -1157,6 +1182,10 @@ def index_pattern(
         if (c.n_forbidden, c.n_predicted) == (best.n_forbidden, best.n_predicted)
     ]
     consistent = [c.spacegroup for c in candidates if c.n_forbidden == best.n_forbidden]
+    logger.info(
+        f"Space group: {best.spacegroup} ({best.n_forbidden} peaks forbidden; "
+        f"{len(dict.fromkeys(equivalent))} with the same absences)"
+    )
     return IndexingResult(
         lattice=_lattice(chosen.system, best.cell),
         spacegroup=best.spacegroup,
@@ -1236,6 +1265,7 @@ if __name__ == "__main__":
 
     from xrpd_toolbox.opxrd import OpxrdPattern
 
+    logging.basicConfig(level=logging.INFO)
     REPO = Path(__file__).resolve().parents[3]
 
     # # a laboratory Cu Kα pattern of gadolinium formate, of unknown cell
