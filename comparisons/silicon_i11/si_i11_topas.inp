@@ -1,0 +1,90 @@
+' The xrpd-toolbox silicon refinement (src/xrpd_toolbox/fit_engine/examples.py,
+' refine_silicon) in TOPAS: same data, range, model and refinement stages.
+'
+' Copy 1410696_summed_mythen3.xye and Si_origin2.cif's values (below) next to
+' this file. Refine in three stages, as xrpd-toolbox does (all at once from
+' these starting values can fall into a false minimum):
+'   Stage 1: run as it is (scale, wavelength, zero, background).
+'   Stage 2: copy the .out file over this .inp, then remove the ! from
+'            pku, pkw, pkx, pky (the peak widths).
+'   Stage 3: copy the .out over the .inp again, then remove the ! from
+'            s_l, disp_perp, disp_par and si_beq.
+' Each run writes si_topas_results.txt and si_topas_fit.txt for compare.py.
+'
+' Conventions (see README.md):
+'   TCHZ: Gaussian FWHM^2 = U tan^2 + V tan + W (+ Z / cos^2), deg^2 - as
+'         xrpd-toolbox u, v, w. Lorentzian FWHM = X tan(th) + Y / cos(th):
+'         TOPAS X is xrpd-toolbox y (strain), TOPAS Y is xrpd-toolbox x (size).
+'   LP_Factor(90): no polarisation dependence, as xrpd-toolbox fraction = 1.
+'   Finger_et_al: S/L and H/L, as xrpd-toolbox s_l, h_l (h_l fixed).
+'   Capillary displacement: th2_offset = perp cos(2th) + par sin(2th), as
+'         xrpd-toolbox SampleDisplacement (degrees).
+
+r_wp 0 r_exp 0 r_p 0 r_wp_dash 0 r_p_dash 0 r_exp_dash 0 weighted_Durbin_Watson 0 gof 0
+
+iters 100000
+chi2_convergence_criteria 0.0000001
+do_errors
+
+xdd "1410696_summed_mythen3.xye" xye_format
+   start_X 5.0
+   finish_X 74.82
+
+   ' weight by the esds in the file (1 / sigma^2), as xrpd-toolbox
+   weighting = 1 / SigmaYobs^2;
+
+   ' 13-term Chebyshev background (xrpd-toolbox degree 12)
+   bkg @ 0 0 0 0 0 0 0 0 0 0 0 0 0
+
+   LP_Factor(90)
+
+   lam
+      ymin_on_ymax 0.0001
+      la 1 lo lam_lo 0.8265613 lh 0.0000001
+
+   Zero_Error(zero, 0)
+
+   ' capillary displacement, degrees (Th is theta in radians)
+   prm !disp_perp 0
+   prm !disp_par 0
+   th2_offset = disp_perp Cos(2 Th) + disp_par Sin(2 Th);
+
+   ' axial divergence: S/L refined in stage 3, H/L fixed
+   Finger_et_al(!s_l, 0.005, !h_l, 0.005)
+
+   str
+      phase_name "Si"
+      space_group "F d -3 m"   ' origin choice 2: Si on 8a at 1/8 1/8 1/8
+      Cubic(!a_si 5.4307)      ' fixed: Si is the wavelength standard
+      scale @ 0.0001
+
+      ' xrpd-toolbox defaults: u 0.002, v 0, w 0.0006, x 0.003, y 0.01
+      TCHZ_Peak_Type(!pku, 0.002, !pkv, 0, !pkw, 0.0006, !pkz, 0, !pkx, 0.01, !pky, 0.003)
+
+      site Si1 x 0.125 y 0.125 z 0.125 occ Si 1 beq !si_beq 0.5
+
+   xdd_out "si_topas_fit.txt" load out_record out_fmt out_eqn
+   {
+      " %11.6f" = X;
+      " %13.4f" = Yobs;
+      " %13.4f" = Ycalc;
+      " %13.6f\n" = SigmaYobs;
+   }
+
+out "si_topas_results.txt"
+   Out(Get(r_wp), "r_wp %11.6f\n")
+   Out(Get(r_exp), "r_exp %11.6f\n")
+   Out(Get(r_p), "r_p %11.6f\n")
+   Out(Get(gof), "gof %11.6f\n")
+   Out(lam_lo, "lambda %13.8f", " %13.8f\n")
+   Out(zero, "zero %13.8f", " %13.8f\n")
+   Out(disp_perp, "disp_perp %13.8f", " %13.8f\n")
+   Out(disp_par, "disp_par %13.8f", " %13.8f\n")
+   Out(s_l, "s_l %13.8f", " %13.8f\n")
+   Out(h_l, "h_l %13.8f", " %13.8f\n")
+   Out(pku, "U %13.8f", " %13.8f\n")
+   Out(pkv, "V %13.8f", " %13.8f\n")
+   Out(pkw, "W %13.8f", " %13.8f\n")
+   Out(pkx, "X %13.8f", " %13.8f\n")
+   Out(pky, "Y %13.8f", " %13.8f\n")
+   Out(si_beq, "beq %13.8f", " %13.8f\n")

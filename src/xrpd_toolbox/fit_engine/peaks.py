@@ -9,49 +9,55 @@ from __future__ import annotations
 import math
 from abc import abstractmethod
 from collections.abc import Collection, Sequence
-from typing import Annotated, Literal, TypeAlias
+from typing import Annotated, ClassVar, Literal, TypeAlias, cast
 
 import numpy as np
 import peakutils
 from numba import njit
-from pydantic import Field
 from scipy.optimize import curve_fit
 from scipy.special import erf
 
-from xrpd_toolbox.core import Parameter
+from xrpd_toolbox.core import (
+    Parameter,
+    SerialisableNDArray,
+)
 from xrpd_toolbox.fit_engine.background import Background
-from xrpd_toolbox.fit_engine.fitting_core import RefinementBaseModel
+from xrpd_toolbox.fit_engine.fitting_core import (
+    Component,
+    ComponentOf,
+    RefinementBaseModel,
+)
 
 IMPLEMENTED_PEAK_FUNCTONS: TypeAlias = Literal[
     "gaussian", "lorentzian", "pseudo_voigt", "tophat"
 ]
 
 
-@njit()
+@njit(cache=True)
 def gaussian_sigma_to_fwhm(sigma: float | int) -> float:
     """Convert a Gaussian standard deviation to full width at half maximum."""
     return float(sigma) * 2 * np.sqrt(2 * np.log(2))
 
 
-@njit()
+@njit(cache=True)
 def gaussian_fwhm_to_sigma(fwhm: float | int) -> float:
     """Convert a Gaussian full width at half maximum to standard deviation."""
     return float(fwhm) / (2 * np.sqrt(2 * np.log(2)))
 
 
-@njit()
+@njit(cache=True)
 def lorentzian_gamma_to_fwhm(gamma: float | int) -> float:
     """Convert Lorentzian half width at half maximum to FWHM."""
     return 2 * float(gamma)
 
 
-@njit()
+@njit(cache=True)
 def lorentzian_fwhm_to_gamma(fwhm: float | int) -> float:
     """Convert Lorentzian FWHM to half width at half maximum."""
     return float(fwhm) / 2
 
 
-@njit()
+@njit(cache=True)
 def gaussian(
     x: np.ndarray,
     amplitude: float | int,
@@ -97,7 +103,7 @@ def gaussian(
     return prefactor * np.exp(-((x - centre) ** 2) / (2 * sigma**2)) + background
 
 
-@njit()
+@njit(cache=True)
 def lorentzian(
     x: np.ndarray,
     amplitude: float | int,
@@ -142,7 +148,7 @@ def lorentzian(
     return prefactor * core + background
 
 
-@njit()
+@njit(cache=True)
 def pseudo_voigt(
     x: np.ndarray,
     amplitude: float | int,
@@ -284,13 +290,14 @@ def closest_indices(arr1: np.ndarray, arr2: np.ndarray):
     return idx
 
 
-def peak_factory(peak_type: str):
+def peak_factory(peak_type: str) -> type[Peak]:
     """Return the peak model class for a given peak type name.
 
     Parameters
     ----------
     peak_type : str
-        Supported values: 'gaussian', 'lorentzian', 'pseudo_voigt', 'tophat'.
+        'gaussian', 'lorentzian', 'pseudo_voigt', 'tophat', or the type name
+        of your own Peak subclass.
 
     Returns
     -------
@@ -302,19 +309,13 @@ def peak_factory(peak_type: str):
     ValueError
         If `peak_type` is not in the implemented peak types.
     """
-    match peak_type:
-        case "gaussian":
-            return GaussianPeak
-        case "lorentzian":
-            return LorentzianPeak
-        case "pseudo_voigt":
-            return PseudoVoigtPeak
-        case "tophat":
-            return TopHatPeak
-        case _:
-            raise ValueError(
-                f"peak_type must be one of the following {IMPLEMENTED_PEAK_FUNCTONS}"
-            )
+    # every registered Peak, your own included (see Component)
+    peak_class = Peak.registry.get(peak_type)
+    if peak_class is None:
+        raise ValueError(
+            f"peak_type must be one of the following {sorted(Peak.registry)}"
+        )
+    return cast("type[Peak]", peak_class)
 
 
 def estimate_fwhm(
@@ -439,19 +440,31 @@ def fit_peaks(
 
             if len(y_fit) == 0:
                 fitted_peaks.append(
-                    GaussianPeak(amplitude=math.nan, centre=math.nan, fwhm=math.nan)
+                    GaussianPeak(
+                        amplitude=Parameter(math.nan, refine=False),
+                        centre=Parameter(math.nan, refine=False),
+                        fwhm=Parameter(math.nan, refine=False),
+                    )
                 )
                 continue
 
             popt, _ = curve_fit(gaussian, x_fit, y_fit, p0=p0, maxfev=10000)  # type: ignore
 
             fitted_peaks.append(
-                GaussianPeak(amplitude=popt[0], centre=popt[1], fwhm=popt[2])
+                GaussianPeak(
+                    amplitude=Parameter(popt[0], refine=False, bounds=[0, np.inf]),
+                    centre=Parameter(popt[1], refine=False),
+                    fwhm=Parameter(popt[2], refine=False, bounds=[0, np.inf]),
+                )
             )
 
         except RuntimeError:
             fitted_peaks.append(
-                GaussianPeak(amplitude=math.nan, centre=math.nan, fwhm=math.nan)
+                GaussianPeak(
+                    amplitude=Parameter(math.nan, refine=False),
+                    centre=Parameter(math.nan, refine=False),
+                    fwhm=Parameter(math.nan, refine=False),
+                )
             )
 
     return fitted_peaks
@@ -489,16 +502,19 @@ def find_and_fit_peaks(x: np.ndarray, y: np.ndarray, smoothing: int = 5) -> list
     return fitted_peaks
 
 
-class Peak(RefinementBaseModel):
+class Peak(Component):
     """Abstract base class for parameterised peak models.
 
     Peak subclasses provide analytic peak shapes and support refinement
-    through the shared parameter interface.
+    through the shared parameter interface. Subclass it for your own (see
+    Component).
     """
 
-    amplitude: Parameter | float = Field(gt=0)
-    centre: Parameter | float = Field()
-    fwhm: Parameter | float = Field(gt=0, default=Parameter(value=0.02))
+    type_field: ClassVar[str] = "peak_type"
+
+    amplitude: Parameter
+    centre: Parameter
+    fwhm: Parameter = Parameter(value=0.02, bounds=[0, np.inf])
     normalised: bool = True  # if normalised the
 
     @abstractmethod
@@ -542,9 +558,8 @@ class PseudoVoigtPeak(Peak):
 
     peak_type: Literal["pseudo_voigt"] = "pseudo_voigt"
 
-    eta: Parameter | float | int = Field(
-        ge=0, le=1, default=0.5
-    )  # used for pseudo-voigt - mixing param
+    # used for pseudo-voigt - mixing param
+    eta: Parameter = Parameter(value=0.5, refine=False, bounds=[0, 1])
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return pseudo_voigt(
@@ -562,9 +577,8 @@ class TopHatPeak(Peak):
 
     peak_type: Literal["tophat"] = "tophat"
 
-    epsilon: Parameter | float | int = Field(
-        ge=0, le=1, default=0.1
-    )  # used for tophat - smoothing
+    # used for tophat - smoothing
+    epsilon: Parameter = Parameter(value=0.1, refine=False, bounds=[0, 1])
 
     def calculate(self, x: np.ndarray) -> np.ndarray:
         return smooth_tophat(
@@ -696,14 +710,40 @@ def calculate_profile_parallel(
     return intensity
 
 
-PeakType = Annotated[
-    GaussianPeak | LorentzianPeak | PseudoVoigtPeak | TopHatPeak,
-    Field(discriminator="peak_type"),
-]
+# any Peak, your own included (see Component)
+PeakType = Annotated[Peak, ComponentOf(Peak)]
+
+
+class PeakProfile(RefinementBaseModel):
+    """A profile made of a sum of peaks plus a background"""
+
+    phase_scale: Parameter = Parameter(value=1e-5, bounds=[0, np.inf])
+    x: SerialisableNDArray
+    peaks: list[PeakType]
+    background: np.ndarray | int | float | Background = 0.0
+    wdt: int | float = 5
+
+    @property
+    def sorted_peaks(self):
+        return sorted(self.peaks, key=lambda p: p.centre)
+
+    # @timeit
+    def calculate_profile(self):
+        """calculates the profile with the parameters stored within self"""
+
+        return calculate_profile(
+            x=self.x,
+            peaks=self.sorted_peaks,
+            background=self.background,
+            phase_scale=float(self.phase_scale),
+            wdt=self.wdt,
+        )
 
 
 if __name__ == "__main__":
-    gauss = PseudoVoigtPeak(amplitude=1, centre=1, fwhm=1)
+    gauss = PseudoVoigtPeak(
+        amplitude=Parameter(1), centre=Parameter(1), fwhm=Parameter(1)
+    )
 
     print(gauss)
 

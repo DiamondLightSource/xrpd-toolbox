@@ -19,7 +19,7 @@ from xrpd_toolbox.core import XRPDBaseModel, XYEData
 from xrpd_toolbox.data_loader import BaseDataLoader
 
 # from xrpd_toolbox.fit_engine.peaks import fit_peaks
-from xrpd_toolbox.fit_engine.profile_calculation import Structure
+from xrpd_toolbox.fit_engine.crystal_structure import Structure
 from xrpd_toolbox.utils.messenger import Messenger
 from xrpd_toolbox.utils.mythen_utils import channel_to_angle, modules_to_pixels
 from xrpd_toolbox.utils.utils import (
@@ -881,7 +881,8 @@ class MythenDetector:
             # si_tth = get_calibrant_peaks("Si", 0.828783)
 
             si = Structure.load_from_cif("/workspaces/XRPD-Toolbox/cifs/si.cif")
-            _, _, si_tth, si_intensity = si.calculate_reflections(0.828783)
+            si_reflections = si.calculate_reflections(0.828783)
+            si_tth, si_intensity = si_reflections.two_theta, si_reflections.intensities
 
             background = np.amin(counts)
 
