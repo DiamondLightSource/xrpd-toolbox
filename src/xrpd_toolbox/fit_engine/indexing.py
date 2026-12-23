@@ -1308,7 +1308,6 @@ def index_and_refine(data: ScatteringData) -> PatternRefinement:
         model.refine_model(verbose=False, plot=False, max_nfev=20)
         print(f"\nLe Bail Rwp: {model.rwp:.2f}%")
         print(f"{float(microstructure.size):.0f} nm across it")
-    model.plot()
 
     return model
 
@@ -1340,7 +1339,12 @@ if __name__ == "__main__":
         data = opxrd_pattern.to_scattering_data(title=str(file))
         try:
             model = index_and_refine(data=data)
-        except ValueError:
+
+            print(model.phases[0].lattice)  # type: ignore
+            print(opxrd_pattern.label.phases[0].lattice)
+            model.plot()
+
+        except (ValueError, IndexError):
             data.plot()
 
     # print(model.phases[0].lattice)
