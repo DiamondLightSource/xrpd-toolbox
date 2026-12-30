@@ -1,0 +1,5 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+one_shot_gdohco3@1,anneal,done,31.0,0.33,29.4,1,40042,40041,0,4500,1,62,6.518,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",budget of 40000 evaluations spent
+one_shot_gdohco3@1,anneal+local,done,27.0,0.38,25.4,1,40043,40042,0,7,1,62,11.85,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",budget of 40000 evaluations spent
+one_shot_gdohco3@1,metropolis,done,16.2,0.33,14.6,1,40042,40041,0,715,1,62,6.426,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",budget of 40000 evaluations spent
+one_shot_gdohco3@1,basinhopping,done,24.5,0.35,22.9,1,40052,40051,0,4,1,62,2.329,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",budget of 40000 evaluations spent

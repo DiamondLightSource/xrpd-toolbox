@@ -1,0 +1,6 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+refine_silicon,basinhopping,done,34.6,0.44,32.9,9,18113,18104,0,440,9,34,3.093,,,budget of 2000 evaluations spent
+refine_gdohco3,basinhopping,done,19.7,0.36,18.0,12,24263,24251,0,414,12,60,1.833,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",budget of 2000 evaluations spent
+le_bail_gdohco3,basinhopping,done,12.8,0.34,11.1,6,12064,12058,0,259,6,25,1.714,,,budget of 2000 evaluations spent
+le_bail_ka_doublet,basinhopping,done,35.7,0.71,23.1,6,12056,12050,0,483,6,22,3.747,,,budget of 2000 evaluations spent
+le_bail_with_sample_holder,basinhopping,done,46.1,0.56,32.7,5,10065,10060,0,320,5,28,5.517,,,budget of 2000 evaluations spent

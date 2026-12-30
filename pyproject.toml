@@ -30,6 +30,7 @@ dependencies = [
     # "scikit-learn",
     "stomp.py",
     "numba",
+    "threadpoolctl",
     "ipywidgets",
     "click",
     "python-workflow-submitter",

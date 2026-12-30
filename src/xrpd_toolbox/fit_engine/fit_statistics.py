@@ -20,22 +20,28 @@ def _as_arrays(
 
 
 def calculate_weights(
-    y_obs: np.ndarray, y_obs_error: np.ndarray | None = None
+    y_obs: np.ndarray,
+    y_obs_error: np.ndarray | None = None,
+    variance_floor: float = 0.01,
 ) -> np.ndarray:
     """
     Rietveld weights.
 
-    If y_obs_error is None:
-        w_i = 1 / y_obs_i
+    If y_obs_error is None (Poisson statistics):
+        w_i = 1 / max(y_obs_i, variance_floor * max|y_obs|)
 
     Otherwise:
         w_i = 1 / sigma_i^2
+
+    The floor stops points at or below zero (eg. background subtracted or
+    integrated intensities) getting enormous weights and dominating the fit.
     """
 
     y_obs = np.asarray(y_obs, dtype=float)
 
     if y_obs_error is None:
-        variance = np.clip(y_obs, 1e-12, None)
+        floor = max(variance_floor * float(np.max(np.abs(y_obs))), 1e-12)
+        variance = np.clip(y_obs, floor, None)
     else:
         sigma = np.asarray(y_obs_error, dtype=float)
         variance = np.clip(sigma**2, 1e-12, None)

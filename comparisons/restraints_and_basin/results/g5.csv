@@ -1,0 +1,21 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+refine_silicon,tnc+scaled+ftol,error,1.8,0.39,0.0,0,0,0,0,0,0,0,,StopIteration:  ... ,,
+refine_gdohco3,tnc+scaled+ftol,error,1.7,0.32,0.0,0,0,0,0,0,0,0,,StopIteration:  ... ,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",
+le_bail_gdohco3,tnc+scaled+ftol,error,1.8,0.32,0.0,0,0,0,0,0,0,0,,StopIteration:  ... ,,
+le_bail_ka_doublet,tnc+scaled+ftol,error,12.1,0.71,0.0,0,0,0,0,0,0,0,,StopIteration:  ... ,,
+le_bail_with_sample_holder,tnc+scaled+ftol,error,13.2,0.56,0.0,0,0,0,0,0,0,0,,StopIteration:  ... ,,
+refine_silicon,tnc+scaled,done,12.4,0.4,10.8,9,9993,1112,0,145,7,34,6.17,,,Converged (|f_n-f_(n-1)| ~= 0)
+refine_gdohco3,tnc+scaled,done,33.9,0.34,32.4,12,56851,2740,0,235,5,60,2.031,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",Max. number of function evaluations reached
+le_bail_gdohco3,tnc+scaled,error,2.9,0.33,1.2,4,2571,352,0,36,3,21,2.831,"ValueError: GdOHCO3: peaks ['1 0 1', '0 1 1', '0 0 2', '1 1  ...  '0 3 2'] are beyond 2theta = 180 degrees: index again (set intensities to None)",,Max. number of function evaluations reached
+le_bail_ka_doublet,tnc+scaled,done,17.7,0.71,5.9,6,6892,933,0,109,3,22,4.389,,,Converged (|f_n-f_(n-1)| ~= 0)
+le_bail_with_sample_holder,tnc+scaled,error,13.4,0.56,0.3,1,99,49,0,10,1,14,37.809,"ValueError: TbOHCO3: peaks ['1 0 1', '0 0 2', '0 1 1', '1 0  ...  '4 4 0'] are beyond 2theta = 180 degrees: index again (set intensities to None)",,Converged (|x_n-x_(n-1)| ~= 0)
+refine_silicon,slsqp+scaled+ftol,done,3.5,0.4,2.0,9,1867,263,177,177,4,34,3.097,,,`callback` raised `StopIteration`.
+refine_gdohco3,slsqp+scaled+ftol,done,3.5,0.34,2.1,12,3279,262,185,185,0,60,1.84,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",`callback` raised `StopIteration`.
+le_bail_gdohco3,slsqp+scaled+ftol,done,1.9,0.34,0.4,6,270,116,16,16,6,25,15.056,,,Optimization terminated successfully
+le_bail_ka_doublet,slsqp+scaled+ftol,error,17.6,0.71,3.8,1,218,193,24,24,0,14,1.6980605712377494e+143,"ValueError: None: peaks ['1 1 1', '2 2 0', '3 1 1', '2 2 2', ... '10 2 0'] are beyond 2theta = 180 degrees: index again (set intensities to None)",RuntimeWarning: invalid value encountered in divide,Singular matrix E in LSQ subproblem
+le_bail_with_sample_holder,slsqp+scaled+ftol,done,24.1,0.56,10.7,5,296,154,54,54,0,28,6.346902515692422e+104,,RuntimeWarning: invalid value encountered in divide,`callback` raised `StopIteration`.
+refine_silicon,slsqp+scaled,done,4.0,0.4,2.4,9,2179,295,208,208,9,34,3.093,,,Optimization terminated successfully
+refine_gdohco3,slsqp+scaled,done,5.3,0.34,3.9,12,5346,425,304,304,12,60,1.832,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",Optimization terminated successfully
+le_bail_gdohco3,slsqp+scaled,done,2.0,0.34,0.4,6,270,116,16,16,6,25,15.056,,,Optimization terminated successfully
+le_bail_ka_doublet,slsqp+scaled,error,16.9,0.71,3.7,1,218,193,24,24,0,14,1.6980605712377494e+143,"ValueError: None: peaks ['1 1 1', '2 2 0', '3 1 1', '2 2 2', ... '10 2 0'] are beyond 2theta = 180 degrees: index again (set intensities to None)",RuntimeWarning: invalid value encountered in divide,Singular matrix E in LSQ subproblem
+le_bail_with_sample_holder,slsqp+scaled,done,23.0,0.56,10.1,5,346,204,54,54,5,28,6.346902515692422e+104,,RuntimeWarning: invalid value encountered in divide,Optimization terminated successfully

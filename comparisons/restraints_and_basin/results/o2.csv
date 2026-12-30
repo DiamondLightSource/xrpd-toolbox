@@ -1,0 +1,14 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+one_shot_silicon,nelder-mead,done,10.1,0.39,8.2,1,6601,6600,0,5538,0,33,20.917,,,Maximum number of function evaluations has been exceeded.
+one_shot_silicon,powell,done,3.2,0.41,1.5,1,1087,1086,0,3,1,33,42.821,,,Optimization terminated successfully.
+one_shot_silicon,cg,error,2.1,0.39,0.0,0,0,0,0,0,0,0,,IndexError: index 0 is out of bounds for axis 0 with size 0 ... index 0 is out of bounds for axis 0 with size 0,RuntimeWarning: Method cg cannot handle bounds.,
+one_shot_silicon,bfgs,error,2.0,0.38,0.0,0,0,0,0,0,0,0,,IndexError: index 0 is out of bounds for axis 0 with size 0 ... index 0 is out of bounds for axis 0 with size 0,RuntimeWarning: Method bfgs cannot handle bounds.,
+one_shot_silicon,l-bfgs-b,done,4.5,0.39,2.6,1,3571,3570,105,71,1,33,42.513,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon,tnc,error,8.7,0.6,0.0,0,0,0,0,0,0,0,,OverflowError: cannot convert float infinity to integer ... cannot convert float infinity to integer,RuntimeWarning: divide by zero encountered in scalar divide,
+one_shot_silicon,cobyla,error,10.2,3.15,0.0,0,0,0,0,0,0,0,,"MemoryError: Unable to allocate 459. MiB for an array with s ... e to allocate 459. MiB for an array with shape (60131226,) and data type float64",,
+one_shot_silicon,slsqp,done,1.7,0.39,0.0,1,35,34,1,1,0,33,52.847,,,Inequality constraints incompatible
+one_shot_silicon,trust-constr,error,1.8,0.39,0.0,0,0,0,0,0,0,0,,TypeError: _refine.<locals>._after_iteration() takes 1 posit ... _refine.<locals>._after_iteration() takes 1 positional argument but 2 were given,,
+one_shot_silicon,dogleg,error,1.7,0.39,0.0,0,0,0,0,0,0,0,,ValueError: Jacobian is required for dogleg minimization ... Jacobian is required for dogleg minimization,RuntimeWarning: Method dogleg cannot handle bounds.,
+one_shot_silicon,trust-ncg,error,1.6,0.39,0.0,0,0,0,0,0,0,0,,ValueError: Jacobian is required for Newton-CG trust-region  ... Jacobian is required for Newton-CG trust-region minimization,RuntimeWarning: Method trust-ncg cannot handle bounds.,
+one_shot_silicon,trust-exact,error,1.6,0.39,0.0,0,0,0,0,0,0,0,,ValueError: Jacobian is required for trust region exact mini ... Jacobian is required for trust region exact minimization.,RuntimeWarning: Method trust-exact cannot handle bounds.,
+one_shot_silicon,trust-krylov,error,1.6,0.39,0.0,0,0,0,0,0,0,0,,"ValueError: ('Jacobian is required for trust region ', 'exac ... ('Jacobian is required for trust region ', 'exact minimization.')",RuntimeWarning: Method trust-krylov cannot handle bounds.,

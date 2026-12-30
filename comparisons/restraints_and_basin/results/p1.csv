@@ -1,0 +1,81 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+one_shot_silicon@1,least_squares,done,3.0,0.38,1.0,1,393,40,32,0,1,33,3.093,,,`ftol` termination condition is satisfied.
+one_shot_silicon@2,least_squares,done,4.4,0.44,2.6,1,948,89,78,0,1,33,3.093,,,`ftol` termination condition is satisfied.
+one_shot_silicon@3,least_squares,done,4.1,0.43,2.1,1,483,53,39,0,1,33,42.101,,,`ftol` termination condition is satisfied.
+one_shot_silicon@4,least_squares,done,4.1,0.39,2.3,1,877,84,72,0,1,33,11.168,,,`ftol` termination condition is satisfied.
+one_shot_silicon@5,least_squares,done,2.6,0.39,0.7,1,127,16,10,0,1,33,42.495,,,`ftol` termination condition is satisfied.
+one_shot_silicon@6,least_squares,done,5.9,0.43,3.9,1,1534,169,124,0,1,33,22.371,,,`ftol` termination condition is satisfied.
+one_shot_silicon@7,least_squares,done,2.5,0.43,0.7,1,324,37,26,0,1,33,11.159,,,`ftol` termination condition is satisfied.
+one_shot_silicon@8,least_squares,done,3.4,0.39,1.8,1,832,83,68,0,1,33,11.169,,,`ftol` termination condition is satisfied.
+one_shot_silicon@9,least_squares,done,2.3,0.39,0.5,1,220,21,18,0,1,33,3.093,,,`ftol` termination condition is satisfied.
+one_shot_silicon@10,least_squares,done,2.2,0.39,0.3,1,135,13,11,0,1,33,3.093,,,`ftol` termination condition is satisfied.
+one_shot_silicon@11,least_squares,done,3.1,0.49,1.3,1,496,55,40,0,1,33,11.169,,,`ftol` termination condition is satisfied.
+one_shot_silicon@12,least_squares,done,3.4,0.44,1.7,1,357,37,29,0,1,33,41.171,,,`ftol` termination condition is satisfied.
+one_shot_silicon@13,least_squares,done,2.1,0.38,0.2,1,73,6,6,0,1,33,42.909,,,`ftol` termination condition is satisfied.
+one_shot_silicon@14,least_squares,done,2.9,0.39,1.1,1,511,59,41,0,1,33,11.169,,,`ftol` termination condition is satisfied.
+one_shot_silicon@15,least_squares,done,2.2,0.39,0.6,1,220,32,17,0,1,33,11.158,,,`ftol` termination condition is satisfied.
+one_shot_silicon@16,least_squares,done,2.9,0.5,1.2,1,337,39,27,0,1,33,42.244,,,`ftol` termination condition is satisfied.
+one_shot_silicon@17,least_squares,done,3.2,0.43,1.4,1,570,63,46,0,1,33,11.168,,,`ftol` termination condition is satisfied.
+one_shot_silicon@18,least_squares,done,4.4,0.56,2.6,1,346,37,28,0,1,33,42.763,,RuntimeWarning: invalid value encountered in sqrt,`ftol` termination condition is satisfied.
+one_shot_silicon@19,least_squares,done,2.7,0.43,0.9,1,362,42,29,0,1,33,11.157,,,`ftol` termination condition is satisfied.
+one_shot_silicon@20,least_squares,done,3.8,0.45,2.1,1,502,50,41,0,1,33,42.702,,,`ftol` termination condition is satisfied.
+one_shot_silicon@1,slsqp+scaled,done,2.9,0.39,1.1,1,800,95,64,64,1,33,3.093,,,Optimization terminated successfully
+one_shot_silicon@2,slsqp+scaled,done,2.2,0.39,0.4,1,200,23,15,15,1,33,42.806,,,Optimization terminated successfully
+one_shot_silicon@3,slsqp+scaled,done,3.5,0.42,1.5,1,844,128,64,64,1,33,10.988,,,Optimization terminated successfully
+one_shot_silicon@4,slsqp+scaled,done,4.0,1.0,2.3,1,1138,114,93,93,1,33,3.589,,,Optimization terminated successfully
+one_shot_silicon@5,slsqp+scaled,done,2.6,0.4,1.0,1,607,89,46,46,1,33,6.667,,,Optimization terminated successfully
+one_shot_silicon@6,slsqp+scaled,done,2.2,0.39,0.5,1,176,21,13,13,1,33,42.819,,,Optimization terminated successfully
+one_shot_silicon@7,slsqp+scaled,done,3.6,0.48,1.8,1,1078,131,85,85,1,33,11.159,,,Optimization terminated successfully
+one_shot_silicon@8,slsqp+scaled,done,3.8,0.39,2.0,1,1221,120,100,100,1,33,7.521,,,Optimization terminated successfully
+one_shot_silicon@9,slsqp+scaled,done,2.4,0.39,0.7,1,548,63,43,43,1,33,3.902,,,Optimization terminated successfully
+one_shot_silicon@10,slsqp+scaled,done,2.6,0.41,0.8,1,671,87,52,52,1,33,3.093,,,Optimization terminated successfully
+one_shot_silicon@11,slsqp+scaled,done,3.7,0.39,1.9,1,1031,139,80,80,1,33,11.162,,,Optimization terminated successfully
+one_shot_silicon@12,slsqp+scaled,done,3.5,0.41,1.6,1,846,108,66,66,1,33,7.063,,,Optimization terminated successfully
+one_shot_silicon@13,slsqp+scaled,done,3.6,0.48,1.6,1,915,122,71,71,1,33,3.099,,,Optimization terminated successfully
+one_shot_silicon@14,slsqp+scaled,done,4.0,0.4,2.1,1,1218,128,98,98,1,33,3.885,,,Optimization terminated successfully
+one_shot_silicon@15,slsqp+scaled,done,2.7,0.39,0.8,1,626,75,49,49,1,33,5.579,,,Optimization terminated successfully
+one_shot_silicon@16,slsqp+scaled,done,2.2,0.39,0.5,1,198,21,15,15,1,33,42.817,,,Optimization terminated successfully
+one_shot_silicon@17,slsqp+scaled,done,3.1,1.28,1.3,1,557,83,42,42,1,33,3.617,,,Optimization terminated successfully
+one_shot_silicon@18,slsqp+scaled,done,2.2,0.39,0.4,1,201,24,15,15,1,33,42.798,,,Optimization terminated successfully
+one_shot_silicon@19,slsqp+scaled,done,2.9,1.17,1.2,1,759,87,60,60,1,33,11.161,,,Optimization terminated successfully
+one_shot_silicon@20,slsqp+scaled,done,2.2,0.39,0.4,1,165,21,12,12,1,33,42.818,,,Optimization terminated successfully
+one_shot_silicon@1,l-bfgs-b+scaled,done,4.1,0.39,2.3,1,1849,154,154,73,1,33,12.316,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@2,l-bfgs-b+scaled,done,8.7,0.39,7.0,1,3709,309,309,270,1,33,5.001,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@3,l-bfgs-b+scaled,done,7.0,0.39,5.1,1,3601,299,299,188,0,33,3.966,,,ABNORMAL: 
+one_shot_silicon@4,l-bfgs-b+scaled,error,4.6,0.39,0.0,0,0,0,0,0,0,0,,"MemoryError: Unable to allocate 854. PiB for an array with s ... ocate 854. PiB for an array with shape (120217822931736608,) and data type int64",,
+one_shot_silicon@5,l-bfgs-b+scaled,done,5.7,0.39,3.8,1,3181,264,264,103,0,33,11.647,,,ABNORMAL: 
+one_shot_silicon@6,l-bfgs-b+scaled,done,3.0,0.39,0.8,1,373,31,31,28,1,33,42.817,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@7,l-bfgs-b+scaled,done,7.5,0.41,5.6,1,3289,274,274,180,1,33,5.295,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@8,l-bfgs-b+scaled,done,8.1,0.41,6.3,1,4441,370,370,323,1,33,4.381,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@9,l-bfgs-b+scaled,done,5.7,0.39,3.7,1,2701,226,226,120,1,33,3.897,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@10,l-bfgs-b+scaled,done,8.5,0.41,6.6,1,4909,409,409,343,1,33,3.093,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@11,l-bfgs-b+scaled,done,10.4,0.39,8.0,1,5557,463,463,291,1,33,4.669,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@12,l-bfgs-b+scaled,done,7.4,0.39,5.6,1,3913,325,325,201,0,33,12.251,,,ABNORMAL: 
+one_shot_silicon@13,l-bfgs-b+scaled,done,10.1,0.39,8.1,1,5725,477,477,329,1,33,4.883,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@14,l-bfgs-b+scaled,done,6.2,0.39,4.2,1,2665,222,222,141,1,33,3.929,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@15,l-bfgs-b+scaled,done,5.2,0.39,2.9,1,2209,184,184,87,1,33,11.657,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@16,l-bfgs-b+scaled,done,8.7,0.39,6.5,1,4021,335,335,239,1,33,11.399,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@17,l-bfgs-b+scaled,done,6.6,0.39,4.8,1,3373,281,281,138,1,33,3.649,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@18,l-bfgs-b+scaled,done,2.8,0.39,1.0,1,361,30,30,28,1,33,42.805,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@19,l-bfgs-b+scaled,done,4.6,0.39,2.8,1,2125,177,177,107,1,33,12.003,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+one_shot_silicon@20,l-bfgs-b+scaled,done,7.8,0.41,5.9,1,3553,295,295,164,0,33,5.974,,,ABNORMAL: 
+one_shot_silicon@1,bfgs+scaled,done,3.3,0.39,1.0,1,349,29,29,25,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@2,bfgs+scaled,done,6.4,0.43,4.5,1,2641,220,220,180,1,33,4.324,,,Optimization terminated successfully.
+one_shot_silicon@3,bfgs+scaled,done,2.6,0.39,0.9,1,349,29,29,25,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@4,bfgs+scaled,done,4.8,0.43,3.0,1,1897,158,158,132,1,33,3.777,,,Optimization terminated successfully.
+one_shot_silicon@5,bfgs+scaled,done,3.6,0.39,1.7,1,1249,104,104,80,1,33,5.579,,,Optimization terminated successfully.
+one_shot_silicon@6,bfgs+scaled,done,2.2,0.39,0.6,1,361,30,30,24,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@7,bfgs+scaled,done,2.7,0.39,1.1,1,337,28,28,25,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@8,bfgs+scaled,done,4.7,0.39,3.1,1,2185,182,182,160,1,33,3.777,,,Optimization terminated successfully.
+one_shot_silicon@9,bfgs+scaled,done,3.3,0.39,1.6,1,1233,111,103,40,0,33,10.78,,,Desired error not necessarily achieved due to precision loss.
+one_shot_silicon@10,bfgs+scaled,done,3.7,0.39,2.0,1,1638,140,135,76,0,33,10.644,,,Desired error not necessarily achieved due to precision loss.
+one_shot_silicon@11,bfgs+scaled,done,2.6,0.39,0.9,1,325,27,27,25,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@12,bfgs+scaled,done,2.5,0.39,0.8,1,349,29,29,24,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@13,bfgs+scaled,done,2.7,0.39,1.1,1,361,30,30,24,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@14,bfgs+scaled,done,4.1,0.39,2.4,1,1833,159,151,96,0,33,4.057,,,Desired error not necessarily achieved due to precision loss.
+one_shot_silicon@15,bfgs+scaled,done,2.8,0.39,1.2,1,997,83,83,75,1,33,8.205,,,Optimization terminated successfully.
+one_shot_silicon@16,bfgs+scaled,done,2.4,0.39,0.7,1,361,30,30,25,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@17,bfgs+scaled,done,2.7,0.39,1.0,1,349,29,29,23,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@18,bfgs+scaled,done,2.2,0.39,0.6,1,385,32,32,27,1,33,42.812,,,Optimization terminated successfully.
+one_shot_silicon@19,bfgs+scaled,done,2.5,0.39,1.0,1,349,29,29,25,1,33,42.819,,,Optimization terminated successfully.
+one_shot_silicon@20,bfgs+scaled,done,2.3,0.39,0.8,1,337,28,28,24,1,33,42.819,,,Optimization terminated successfully.

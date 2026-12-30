@@ -1,0 +1,176 @@
+********************************************************************************
+   General Structure Analysis System-II Crystal Structure Refinement
+              by Robert B. Von Dreele & Brian H. Toby
+                Argonne National Laboratory(C), 2010
+ This product includes software developed by the UChicago Argonne, LLC,
+            as Operator of Argonne National Laboratory.
+                          Please cite:
+   B.H. Toby & R.B. Von Dreele, J. Appl. Cryst. 46, 544-549 (2013)
+********************************************************************************
+ Least squares controls:
+ Refinement type: analytic Hessian
+ Maximum number of cycles: 100
+ Regularize hydrogens (if any): False
+ Initial shift factor: 1.000
+
+ Phases:
+
+ Phase name: Si
+---------------------------------------------------------------------------------------------------------------------------------------
+
+ X-ray scattering factors:
+   Symbol     fa                                      fb                                      fc
+---------------------------------------------------------------------------------------------------
+ Si         6.29150   3.03530   1.98910   1.54100   2.43860  32.33370   0.67850  81.69370   1.14070
+
+ Electron scattering factors:
+   Symbol     fa                                                fb
+---------------------------------------------------------------------------------------------------
+ Si         0.05670   0.33650   0.81040   2.49600   2.11860   0.05820   0.61550   3.25220  16.79290  57.67670
+
+ Neutron scattering factors:
+   Symbol   isotope       mass       b       resonant terms
+---------------------------------------------------------------------------------------------------
+ Si      Nat. Abund.     28.086    0.415
+
+ Space Group: F d -3 m
+ The lattice is centrosymmetric F-centered cubic
+ The Laue symmetry is m3m
+ The lattice point group is m3m
+ Multiplicity of a general site is 192
+ The inversion center is located at 0,0,0
+ 
+ The equivalent positions are:
+
+ (0,0,0; 0,1/2,1/2; 1/2,0,1/2; 1/2,1/2,0)+
+
+ ( 1)     X,     Y,     Z 
+ ( 2)     Z,     X,     Y 
+ ( 3)     Y,     Z,     X 
+ ( 4) 1/4+X, 1/4+Y,    -Z 
+ ( 5)    -Z, 1/4+X, 1/4+Y 
+ ( 6) 1/4+Y,    -Z, 1/4+X 
+ ( 7) 1/4-Z, 1/2+X, 3/4-Y 
+ ( 8) 3/4-Y, 1/4-Z, 1/2+X 
+ ( 9) 1/2+Y, 1/4-Z, 3/4-X 
+ (10) 3/4-X, 1/2+Y, 1/4-Z 
+ (11) 1/4-Z, 3/4-X, 1/2+Y 
+ (12) 1/2+X, 3/4-Y, 1/4-Z 
+ (13)     Y,     X,     Z 
+ (14)     Z,     Y,     X 
+ (15)     X,     Z,     Y 
+ (16) 1/4+Y, 1/4+X,    -Z 
+ (17)    -Z, 1/4+Y, 1/4+X 
+ (18) 1/4+X,    -Z, 1/4+Y 
+ (19) 1/4-Z, 1/2+Y, 3/4-X 
+ (20) 3/4-X, 1/4-Z, 1/2+Y 
+ (21) 1/2+X, 1/4-Z, 3/4-Y 
+ (22) 3/4-Y, 1/2+X, 1/4-Z 
+ (23) 1/4-Z, 3/4-Y, 1/2+X 
+ (24) 1/2+Y, 3/4-X, 1/4-Z 
+
+ Atoms:
+   name    type  refine?   x         y         z      frac site sym  mult I/A   Uiso     U11     U22     U33     U12     U13     U23
+---------------------------------------------------------------------------------------------------------------------------------------
+     Si     Si      U   0.12500   0.12500   0.12500   1.000   -43m    8    I 0.00633                                                
+
+ Unit cell: a = 5.43070 b = 5.43070 c = 5.43070 alpha = 90.000 beta = 90.000 gamma = 90.000 volume = 160.165 Refine? False
+
+ Phase: "Si" in histogram: "PWDR 1410696_summed_mythen3.xye"
+---------------------------------------------------------------------------------------------------------------------------------------
+ Phase fraction  :          1 Refine? False
+ Extinction coeff:     0.0000 Refine? False
+ March-Dollase PO:     1.0000 Refine? False Axis: 0 0 1
+
+ Size model    : isotropic equatorial:      10.000 Refine? False
+	 LG mixing coeff.:       1.0000 Refine? False
+
+ Mustrain model: isotropic equatorial:         0.0 Refine? False
+	 LG mixing coeff.:      1.0000 Refine? False
+
+ Hydrostatic/elastic strain:
+ names :         D11          eA
+ values:           0           0
+ refine:       False       False
+
+ Histogram: PWDR 1410696_summed_mythen3.xye histogram Id: 0
+---------------------------------------------------------------------------------------------------------------------------------------
+ Instrument type: Debye-Scherrer
+ Histogram limits:     5.00 deg to    74.82 deg
+
+ Sample Parameters:
+ Goniometer omega = 0.00, chi = 0.00, phi = 0.00
+ name  :         Scale    Absorption     DisplaceX     DisplaceY
+ value :      144.3974        0.0000        0.0000        0.0000
+ refine:          True         False          True          True
+
+ Instrument Parameters:
+ name  :     Azimuth         Lam    Polariz.        SH/L           U           V           W           X           Y
+ value :    0.000000    0.828822    1.000000    0.010000    1.061106    0.000000    0.864988    0.101589    1.131620
+ refine:                    True       False        True        True       False        True        True        True
+
+ name  :           Z        Zero
+ value :    0.000000   -0.006463
+ refine:       False        True
+
+ Background function: chebyschev-1 Refine? True
+ Coefficients:   1746.844 -1757.857   915.134  -382.152    -9.836   166.875  -171.808    75.969    56.817   -77.393    92.098
+                  -52.879    41.351
+ Fixed background file: ; mult: 1.000  Refine? False
+
+ Refinement results:
+---------------------------------------------------------------------------------------------------------------------------------------
+ Number of function calls: 24 No. of observations: 17451 No. of parameters: 24 User rejected: 0 Sp. gp. extinct: 0
+ Refinement time =    0.290s,    0.032s/cycle, for 9 cycles
+ wR =    3.89%, chi**2 =       313495, GOF =   4.24
+
+ Phases:
+ Result for phase: Si
+---------------------------------------------------------------------------------------------------------------------------------------
+
+ Atoms:
+   name      x         y         z      frac   Uiso     U11     U22     U33     U12     U13     U23
+---------------------------------------------------------------------------------------------------------------------------------------
+     Si     Si:
+ values:   0.12500   0.12500   0.12500   1.000 0.00575
+ sig   :                                       0.00004 
+
+ Density: 2.3295 g/cm**3
+
+ Phase: "Si" in histogram: "PWDR 1410696_summed_mythen3.xye"
+---------------------------------------------------------------------------------------------------------------------------------------
+ Final refinement RF, RF^2 = 2.79%, 5.35% on 21 reflections
+ Durbin-Watson statistic = 0.350
+ Bragg intensity sum = 2.73e+06
+
+ Histogram: PWDR 1410696_summed_mythen3.xye histogram Id: 0
+---------------------------------------------------------------------------------------------------------------------------------------
+ PWDR histogram weight factor = 1.000
+ Final refinement wR = 3.89% on 17451 observations in this histogram
+ Other residuals: R = 3.02%, R-bkg = 5.03%, wR-bkg = 3.89% wRmin = 0.92%
+ Instrument type: Debye-Scherrer
+
+ Resonant form factors:(ref: D.T. Cromer & D.A. Liberman (1981), Acta Cryst. A37, 267-268.)
+ Element:       Si
+ f'     :    0.106
+ f"     :    0.097
+
+ Sample Parameters:
+ names :         Scale    Absorption     DisplaceX     DisplaceY
+ values:      147.2737        0.0000     -588.6943      178.7924
+ sig   :        0.1684                      5.3886        3.1338
+
+ Instrument Parameters:
+ names :         Lam    Polariz.        SH/L           U           V           W           X           Y           Z
+ value :    0.830583    1.000000    0.018177    0.864557    0.000000    0.810690   -0.104458    1.784571    0.000000
+ sig   :    0.000020                0.000051    0.031025                0.003773    0.006409    0.023787            
+
+ Instrument Parameters:
+ names :        Zero
+ value :   -0.188391
+ sig   :    0.001652
+
+ Background function: chebyschev-1
+ value :       1747     -1761     915.4    -379.8    -10.54     167.6    -170.3     75.83     58.29    -78.05     92.38    -53.05     40.59
+ sig   :     0.9016     1.661     1.566     1.477     1.486     1.355     1.321     1.265     1.244     1.106     1.113    0.8532    0.8342
+ Background sums: empirical 2.52e+07, Debye 0, peaks 0, Total 2.52e+07

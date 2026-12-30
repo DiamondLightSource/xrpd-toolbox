@@ -1,0 +1,3 @@
+{"warning": "UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U"}
+{"step": true, "seconds": 7.660980754066259, "n_parameters": 62, "evaluations": 15376, "nfev": 375, "njev": 348, "nit": 374, "success": false, "message": "`callback` raised `StopIteration`.", "rwp": 11.959794522022511, "outside_bounds": [], "n_outside": 0}
+{"done": true, "seconds": 7.788931836956181, "rwp": 11.959794522022511, "atoms": [["Gd1", 0.10810730430859607, 0.15718121640107513, 0.0], ["C1", 1.0, 1.0, 1.0], ["O1", 1.0, 1.0, 0.7466571937718854], ["O2", 0.0, 1.0, 0.7385577823929952], ["O3", 1.0, 1.0, 0.0], ["O4", 1.0, 1.0, 0.0]], "cell": [7.051031295727453, 4.855769847287991, 8.418125564261198, 90.0, 90.0, 90.0]}

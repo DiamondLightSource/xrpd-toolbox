@@ -1,0 +1,25 @@
+data_Si
+# Silicon (diamond structure), as cifs/Si.cif (Wyckoff 1963, a = 5.4307 A) but in
+# origin choice 2 of Fd-3m (origin at the centre of symmetry), the default
+# setting of GSAS-II and TOPAS: Si at 1/8 1/8 1/8 (0 0 0 in origin choice 1).
+# B_iso = 0.5 A^2 is the starting value used by xrpd-toolbox.
+_chemical_name_mineral 'Silicon'
+_chemical_formula_sum 'Si'
+_cell_length_a 5.43070
+_cell_length_b 5.43070
+_cell_length_c 5.43070
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+_cell_volume 160.165
+_symmetry_space_group_name_H-M 'F d -3 m'
+_space_group_IT_number 227
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+_atom_site_B_iso_or_equiv
+Si Si 0.12500 0.12500 0.12500 1.0 0.5

@@ -1,0 +1,11 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+one_shot_silicon@11,basinhopping,killed >60 s,60.1,2.64,0.0,0,0,0,0,0,0,0,,,,
+one_shot_silicon@12,basinhopping,done,46.6,0.6,44.5,1,12019,12018,0,43,1,33,3.093,,,budget of 12000 evaluations spent
+one_shot_silicon@13,basinhopping,done,52.5,1.49,50.4,1,12014,12013,0,33,1,33,11.159,,RuntimeWarning: invalid value encountered in sqrt,budget of 12000 evaluations spent
+one_shot_silicon@14,basinhopping,done,48.6,0.56,46.6,1,12018,12017,0,77,1,33,10.878,,RuntimeWarning: invalid value encountered in cast | RuntimeWarning: invalid value encountered in sqrt,budget of 12000 evaluations spent
+one_shot_silicon@15,basinhopping,done,32.0,0.39,29.8,1,12022,12021,0,85,1,33,3.093,,,budget of 12000 evaluations spent
+one_shot_silicon@16,basinhopping,killed >60 s,60.1,0.57,0.0,0,0,0,0,0,0,0,,,,
+one_shot_silicon@17,basinhopping,killed >60 s,60.1,1.45,0.0,0,0,0,0,0,0,0,,,,
+one_shot_silicon@18,basinhopping,done,34.8,0.43,32.4,1,12013,12012,0,73,1,33,3.093,,,budget of 12000 evaluations spent
+one_shot_silicon@19,basinhopping,done,46.0,0.72,43.6,1,12020,12019,0,46,1,33,3.093,,,budget of 12000 evaluations spent
+one_shot_silicon@20,basinhopping,done,39.6,0.7,35.9,1,12021,12020,0,60,1,33,3.093,,RuntimeWarning: invalid value encountered in arccos | RuntimeWarning: invalid value encountered in cast | RuntimeWarning: invalid value encountered in sqrt,budget of 12000 evaluations spent

@@ -12,6 +12,9 @@ from xrpd_toolbox.core import XRPDBaseModel
 
 _FRAC_RE = re.compile(r"([+-]?\d+)/(\d+)")
 
+# parsed symmetry operations, by symop strings (see get_rotations_and_translations)
+_SYMMETRY_OPERATIONS_CACHE: dict[tuple[str, ...], tuple[np.ndarray, np.ndarray]] = {}
+
 
 def frac_to_decimal_string(sym_strs: np.ndarray, dp: int = 3):
     """
@@ -159,19 +162,36 @@ class SpaceGroup(XRPDBaseModel):
 
         return ops
 
-    def get_rotations_and_translations(self):
+    def get_rotations_and_translations(self) -> tuple[np.ndarray, np.ndarray]:
+        """The symmetry operations as (rotations (S, 3, 3), translations (S, 3)).
+
+        They depend only on the symop strings, so are parsed once per space
+        group and returned read-only."""
+        key = tuple(self.symops)
+        operations = _SYMMETRY_OPERATIONS_CACHE.get(key)
+        if operations is None:
+            rotations, translations = self._parse_rotations_and_translations()
+            rotations.setflags(write=False)
+            translations.setflags(write=False)
+            operations = _SYMMETRY_OPERATIONS_CACHE[key] = (rotations, translations)
+        return operations
+
+    def _parse_rotations_and_translations(self) -> tuple[np.ndarray, np.ndarray]:
         ops = self._normalise_symmetry_operations(self.symops)
 
         # Split into coordinates (N,3)
         coords = np.char.split(ops, ",")
 
         # Split each coordinate into terms (e.g. "x+1/4" -> ["x", "+1/4"])
-        terms = np.array([[c.split("+") for c in row] for row in coords], dtype=object)
+        # kept as plain lists: a np object array of these becomes a regular
+        # string array (and breaks np.char) when every term list has equal
+        # length, e.g. P1 ("x,y,z")
+        terms = [[c.split("+") for c in row] for row in coords]
 
         # ---------------------------------
         # FLATTEN TERMS
         # ---------------------------------
-        flat_terms = np.concatenate([t for row in terms for t in row])
+        flat_terms = np.array([term for row in terms for t in row for term in t])
 
         # ---------------------------------
         # IDENTIFY VARIABLES
@@ -215,7 +235,14 @@ class SpaceGroup(XRPDBaseModel):
         rotations = (
             np.stack([rx_sum, ry_sum, rz_sum], axis=1).reshape(n_ops, 3, 3).astype(int)
         )
-        translations = t_sum.reshape(n_ops, 3) % 1.0
+        translations = t_sum.reshape(n_ops, 3)
+
+        # The tables store translations rounded to 3 s.f. (0.667, 0.333, 1.17..).
+        # Crystallographic translations are all multiples of 1/12 (1/8 at most
+        # for some settings), so snap to the nearest 1/24 to recover exact values,
+        # otherwise the operations do not form a closed group and phases that
+        # should cancel exactly (systematic absences) leave residues ~1e-3.
+        translations = (np.round(translations * 24) / 24) % 1.0
 
         return rotations, translations
 
@@ -254,6 +281,17 @@ class IntTabCryst(XRPDBaseModel):
             sg_name = spacegroup_name.replace(" ", "")
 
         sg = self.spacegroups.get(sg_name)
+
+        if sg is None:
+            # a full Hermann-Mauguin symbol, eg. "P 1 21/c 1" (as in a cif)
+            sg = next(
+                (
+                    group
+                    for group in self.spacegroups.values()
+                    if group.hermann_mauguin.replace(" ", "") == sg_name
+                ),
+                None,
+            )
 
         if sg is None:
             first_setting_sg_name = self._assume_first_setting(sg_name)

@@ -21,13 +21,15 @@ SAMPLE_ALIGNMENT_DATA = (
 )
 TEST_FILE = SAMPLE_ALIGNMENT_DATA / "NIST_Si-95016.csv"
 
+# file: (expected centre, tolerance on the centre)
 EXPECTED_SAMPLE_ALIGNMENT_CENTRES = {
-    "GaIn-94521.csv": 70.02,
-    "HKUST1-95018.csv": 71.05,
-    "NIST_Si-95016.csv": 84.37,
-    "NaCl-95017.csv": 55.39,
-    "carbon_black-94519.csv": 36.77,
-    "water-94520.csv": 55.23,
+    "GaIn-94521.csv": (70.02, 2),
+    "HKUST1-95018.csv": (71.05, 2),
+    "NIST_Si-95016.csv": (84.37, 2),
+    "NaCl-95017.csv": (55.39, 2),
+    # broad, featureless scan - the fit is good but the centre is less well defined
+    "carbon_black-94519.csv": (36.77, 3),
+    "water-94520.csv": (55.23, 2),
 }
 
 
@@ -71,11 +73,14 @@ def test_sample_alignment_builder_from_csv():
 
 
 @pytest.mark.parametrize(
-    "csv_file, expected_centre",
-    EXPECTED_SAMPLE_ALIGNMENT_CENTRES.items(),
+    "csv_file, expected_centre, centre_tolerance",
+    [
+        (f, centre, tol)
+        for f, (centre, tol) in EXPECTED_SAMPLE_ALIGNMENT_CENTRES.items()
+    ],
 )
 def test_run_sample_alignment_returns_centered_model(
-    csv_file: Path, expected_centre: float
+    csv_file: Path, expected_centre: float, centre_tolerance: float
 ):
     sample_file = SAMPLE_ALIGNMENT_DATA / csv_file
     model = run_sample_alignment(str(sample_file))
@@ -84,7 +89,16 @@ def test_run_sample_alignment_returns_centered_model(
     assert model.centre is not None
     assert len(model.sample_and_capillary) > 0
     assert model.data.x.shape[0] > 0
-    assert model.centre == pytest.approx(expected_centre, abs=2)
+    assert model.centre == pytest.approx(expected_centre, abs=centre_tolerance)
+
+    # the fitted profile should reproduce the data: the maximum value, and
+    # roughly where it is (flat-topped scans make the exact position ambiguous)
+    y_calc = model.calculate_profile()
+    y_obs = model.data.y
+    assert np.max(y_calc) == pytest.approx(np.max(y_obs), rel=0.05)
+    assert model.data.x[np.argmax(y_calc)] == pytest.approx(
+        model.data.x[np.argmax(y_obs)], abs=5
+    )
 
 
 def test_sample_alignment_saves_plot_into_processed_subfolder(tmp_path):
