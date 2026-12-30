@@ -1,0 +1,11 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+one_shot_silicon,least_squares,done,3.0,0.41,0.9,1,309,44,24,0,1,33,11.157,,,`ftol` termination condition is satisfied.
+refine_silicon,least_squares,done,3.6,0.39,1.5,9,590,91,72,0,9,34,3.093,,,`ftol` termination condition is satisfied.
+one_shot_silicon,trf,done,3.1,0.42,0.9,1,309,44,24,0,1,33,11.157,,,`ftol` termination condition is satisfied.
+refine_silicon,trf,done,3.5,0.4,1.5,9,590,91,72,0,9,34,3.093,,,`ftol` termination condition is satisfied.
+one_shot_silicon,dogbox,done,2.4,0.39,0.3,1,115,15,9,0,1,33,40.832,,,`ftol` termination condition is satisfied.
+refine_silicon,dogbox,done,2.7,0.39,0.9,9,569,79,68,0,9,34,3.093,,,`ftol` termination condition is satisfied.
+one_shot_silicon,lm,error,1.6,0.39,0.0,0,0,0,0,0,0,0,,ValueError: Method 'lm' doesn't support bounds. ... Method 'lm' doesn't support bounds.,,
+refine_silicon,lm,error,1.7,0.39,0.0,0,0,0,0,0,0,0,,ValueError: Method 'lm' doesn't support bounds. ... Method 'lm' doesn't support bounds.,,
+one_shot_silicon,least_squares+uncapped,done,2.2,0.42,0.6,1,309,44,24,0,1,33,11.157,,,`ftol` termination condition is satisfied.
+refine_silicon,least_squares+uncapped,done,2.6,0.41,1.1,9,590,91,72,0,9,34,3.093,,,`ftol` termination condition is satisfied.

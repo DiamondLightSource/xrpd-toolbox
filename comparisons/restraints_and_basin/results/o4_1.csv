@@ -1,0 +1,5 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+one_shot_silicon,anneal,done,24.1,0.4,22.3,1,12013,12012,0,1154,1,33,19.303,,,budget of 12000 evaluations spent
+one_shot_silicon,anneal+local,done,31.1,0.53,29.4,1,12017,12016,0,2,1,33,7.595,,,budget of 12000 evaluations spent
+one_shot_silicon,metropolis,done,9.6,0.41,7.8,1,12013,12012,0,370,1,33,42.616,,,budget of 12000 evaluations spent
+one_shot_silicon,basinhopping,done,39.1,0.75,37.4,1,12022,12021,0,55,1,33,10.879,,,budget of 12000 evaluations spent

@@ -1,0 +1,23 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+one_shot_silicon,nelder-mead+scaled,done,12.9,0.39,11.0,1,6624,6600,0,5678,0,33,42.703,,,Maximum number of function evaluations has been exceeded.
+one_shot_silicon,powell+scaled,done,14.9,0.59,12.9,1,1171,1152,0,3,1,33,42.821,,,Optimization terminated successfully.
+one_shot_silicon,cobyla+scaled,done,4.6,0.38,2.7,1,1024,1000,0,0,0,33,19.888,,,Return from COBYLA because the objective function has been evaluated MAXFUN times.
+one_shot_silicon,cg+scaled,killed >60 s,60.1,0.38,0.0,0,0,0,0,0,0,0,,,,
+one_shot_silicon,bfgs+scaled,done,3.4,0.39,1.4,1,1093,91,91,73,1,33,8.205,,,Optimization terminated successfully.
+one_shot_silicon,l-bfgs-b+scaled,done,5.3,0.39,3.7,1,2677,222,222,103,0,33,4.934,,,ABNORMAL: 
+one_shot_silicon,tnc+scaled,done,8.5,0.39,6.7,1,3973,331,0,37,0,33,40.067,,,Max. number of function evaluations reached
+one_shot_silicon,slsqp+scaled,done,3.2,0.39,1.5,1,1042,106,85,85,1,33,3.093,,,Optimization terminated successfully
+one_shot_silicon,trust-constr+scaled,done,49.8,0.87,48.2,1,2054,428,153,324,1,33,42.354,,,`xtol` termination condition is satisfied.
+one_shot_silicon,dogleg+scaled,done,1.8,0.39,0.0,1,25,2,2,1,0,33,43.648,,,"A linalg error occurred, such as a non-psd Hessian."
+one_shot_silicon,trust-ncg+scaled,done,2.7,0.39,0.9,1,618,56,51,60,1,33,17.639,,,Optimization terminated successfully.
+one_shot_silicon,trust-exact+scaled,done,3.3,0.46,1.6,1,925,77,55,76,1,33,15.721,,,Optimization terminated successfully.
+one_shot_silicon,trust-krylov+scaled,done,2.4,0.39,0.7,1,493,41,41,44,1,33,17.639,,,Optimization terminated successfully.
+one_shot_silicon,cg+scaled+ftol,done,3.8,0.39,2.2,1,1537,128,128,72,0,33,17.945,,,`callback` raised `StopIteration`.
+one_shot_silicon,bfgs+scaled+ftol,done,3.1,0.39,1.4,1,937,78,78,67,0,33,8.205,,,`callback` raised `StopIteration`.
+one_shot_silicon,l-bfgs-b+scaled+ftol,done,4.5,0.39,2.7,1,2089,174,174,102,0,33,4.934,,,`callback` raised `StopIteration`.
+one_shot_silicon,slsqp+scaled+ftol,done,3.2,0.39,1.5,1,1042,106,85,85,1,33,3.093,,,Optimization terminated successfully
+one_shot_silicon,trust-constr+scaled+ftol,done,34.6,0.87,33.0,1,802,86,65,91,0,33,42.699,,,`callback` raised `StopIteration`.
+one_shot_silicon,dogleg+scaled+ftol,done,1.8,0.39,0.1,1,25,2,2,1,0,33,43.648,,,"A linalg error occurred, such as a non-psd Hessian."
+one_shot_silicon,trust-ncg+scaled+ftol,done,2.2,0.39,0.5,1,304,28,25,27,0,33,17.679,,,`callback` raised `StopIteration`.
+one_shot_silicon,trust-exact+scaled+ftol,done,2.9,0.46,1.2,1,565,47,37,46,0,33,15.721,,,`callback` raised `StopIteration`.
+one_shot_silicon,trust-krylov+scaled+ftol,done,2.3,0.39,0.5,1,289,24,24,23,0,33,17.64,,,`callback` raised `StopIteration`.

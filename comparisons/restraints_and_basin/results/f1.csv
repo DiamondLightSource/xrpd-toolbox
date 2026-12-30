@@ -1,0 +1,26 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+refine_silicon,least_squares,done,3.7,0.4,1.2,9,590,91,72,0,9,34,3.093,,,`ftol` termination condition is satisfied.
+refine_gdohco3,least_squares,done,4.7,0.35,2.2,12,2930,302,267,0,12,60,1.834,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",`ftol` termination condition is satisfied.
+le_bail_gdohco3,least_squares,done,3.2,0.33,0.7,6,632,84,81,0,6,25,1.714,,,`ftol` termination condition is satisfied.
+le_bail_ka_doublet,least_squares,done,13.4,0.71,0.4,6,347,62,44,0,6,22,3.749,,,`ftol` termination condition is satisfied.
+le_bail_with_sample_holder,least_squares,done,16.1,0.56,2.1,5,797,90,78,0,1,28,5.735,,,The maximum number of function evaluations is exceeded.
+refine_silicon,trf,done,2.7,0.4,1.1,9,590,91,72,0,9,34,3.093,,,`ftol` termination condition is satisfied.
+refine_gdohco3,trf,done,3.6,0.35,2.0,12,2930,302,267,0,12,60,1.834,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",`ftol` termination condition is satisfied.
+le_bail_gdohco3,trf,done,2.0,0.34,0.6,6,632,84,81,0,6,25,1.714,,,`ftol` termination condition is satisfied.
+le_bail_ka_doublet,trf,done,12.5,0.71,0.4,6,347,62,44,0,6,22,3.749,,,`ftol` termination condition is satisfied.
+le_bail_with_sample_holder,trf,done,14.9,0.56,2.0,5,797,90,78,0,1,28,5.735,,,The maximum number of function evaluations is exceeded.
+refine_silicon,dogbox,done,2.4,0.38,1.0,9,569,79,68,0,9,34,3.093,,,`ftol` termination condition is satisfied.
+refine_gdohco3,dogbox,done,3.1,0.34,1.6,12,2357,266,246,0,12,60,2.691,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",`ftol` termination condition is satisfied.
+le_bail_gdohco3,dogbox,done,3.8,0.33,2.3,6,2862,324,322,0,6,25,1.714,,,`ftol` termination condition is satisfied.
+le_bail_ka_doublet,dogbox,done,12.4,0.71,0.3,6,359,53,49,0,5,22,3.758,,,`xtol` termination condition is satisfied.
+le_bail_with_sample_holder,dogbox,done,14.7,0.56,1.5,5,453,69,55,0,4,28,7.582,,,`xtol` termination condition is satisfied.
+refine_silicon,lm,error,1.7,0.39,0.0,0,0,0,0,0,0,0,,ValueError: Method 'lm' doesn't support bounds. ... Method 'lm' doesn't support bounds.,,
+refine_gdohco3,lm,error,1.4,0.32,0.0,0,0,0,0,0,0,0,,ValueError: Method 'lm' doesn't support bounds. ... Method 'lm' doesn't support bounds.,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",
+le_bail_gdohco3,lm,error,1.4,0.32,0.0,0,0,0,0,0,0,0,,ValueError: Method 'lm' doesn't support bounds. ... Method 'lm' doesn't support bounds.,,
+le_bail_ka_doublet,lm,error,12.3,0.71,0.0,0,0,0,0,0,0,0,,ValueError: Method 'lm' doesn't support bounds. ... Method 'lm' doesn't support bounds.,,
+le_bail_with_sample_holder,lm,error,13.1,0.56,0.0,0,0,0,0,0,0,0,,ValueError: Method 'lm' doesn't support bounds. ... Method 'lm' doesn't support bounds.,,
+refine_silicon,least_squares+uncapped,done,2.6,0.4,1.1,9,590,91,72,0,9,34,3.093,,,`ftol` termination condition is satisfied.
+refine_gdohco3,least_squares+uncapped,done,3.8,0.35,2.3,12,2930,302,267,0,12,60,1.834,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",`ftol` termination condition is satisfied.
+le_bail_gdohco3,least_squares+uncapped,done,2.2,0.34,0.7,6,632,84,81,0,6,25,1.714,,,`ftol` termination condition is satisfied.
+le_bail_ka_doublet,least_squares+uncapped,done,12.1,0.71,0.3,6,347,62,44,0,6,22,3.749,,,`ftol` termination condition is satisfied.
+le_bail_with_sample_holder,least_squares+uncapped,done,15.9,0.56,3.3,5,1498,158,131,0,5,28,5.052,,,`xtol` termination condition is satisfied.

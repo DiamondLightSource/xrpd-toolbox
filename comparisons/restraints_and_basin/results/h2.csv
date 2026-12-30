@@ -1,0 +1,6 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+refine_silicon,metropolis,done,11.3,0.49,9.4,9,18087,18078,0,1159,9,34,5.571,,,budget of 2000 evaluations spent
+refine_gdohco3,metropolis,done,10.4,0.34,8.5,12,24204,24192,0,1239,12,60,2.05,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",budget of 2000 evaluations spent
+le_bail_gdohco3,metropolis,done,6.2,0.34,4.4,6,12055,12049,0,547,6,25,2.037,,,budget of 2000 evaluations spent
+le_bail_ka_doublet,metropolis,done,16.5,0.71,4.3,6,12047,12041,0,590,6,22,3.798,,,budget of 2000 evaluations spent
+le_bail_with_sample_holder,metropolis,done,25.8,0.56,12.8,5,10054,10049,0,440,5,28,6.404,,,budget of 2000 evaluations spent

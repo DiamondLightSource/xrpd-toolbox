@@ -1,0 +1,11 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+refine_silicon,basinhopping,done,36.6,0.48,34.7,9,18105,18096,0,445,9,34,3.093,,,budget of 2000 evaluations spent
+refine_gdohco3,basinhopping,done,20.2,0.35,18.4,12,24288,24276,0,427,12,60,1.833,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",budget of 2000 evaluations spent
+le_bail_gdohco3,basinhopping,done,12.9,0.33,11.2,6,12073,12067,0,257,6,25,1.712,,,budget of 2000 evaluations spent
+le_bail_ka_doublet,basinhopping,killed >60 s,60.1,0.71,43.0,5,10046,10041,0,382,5,21,99.035,,,budget of 2000 evaluations spent
+le_bail_with_sample_holder,basinhopping,done,47.6,0.56,33.9,5,10058,10053,0,284,5,28,4.973,,,budget of 2000 evaluations spent
+refine_silicon,anneal+local,done,19.2,0.4,17.7,9,18093,18084,0,5,9,34,4.153,,,budget of 2000 evaluations spent
+refine_gdohco3,anneal+local,done,16.5,0.35,14.8,12,24273,24261,0,3,12,60,1.92,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",budget of 2000 evaluations spent
+le_bail_gdohco3,anneal+local,done,7.2,0.35,5.7,6,12073,12067,0,3,6,25,1.717,,,budget of 2000 evaluations spent
+le_bail_ka_doublet,anneal+local,done,35.9,0.71,23.8,6,12047,12041,0,3,6,22,4.4,,,budget of 2000 evaluations spent
+le_bail_with_sample_holder,anneal+local,done,25.8,0.56,12.6,5,10068,10063,0,2,5,28,6.265,,,budget of 2000 evaluations spent

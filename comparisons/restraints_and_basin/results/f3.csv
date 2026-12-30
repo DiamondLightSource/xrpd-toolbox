@@ -1,0 +1,11 @@
+example,method,status,wall_s,peak_gb,refine_s,steps,evaluations,nfev,njev,nit,converged,max_parameters,rwp,error,warnings,last_message
+refine_silicon,l-bfgs-b,error,2.6,0.39,0.0,1,11,10,5,3,1,1,42.797,OverflowError: cannot convert float infinity to integer ... cannot convert float infinity to integer,RuntimeWarning: divide by zero encountered in scalar divide,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+refine_gdohco3,l-bfgs-b,error,5.2,1.79,2.1,4,6492,6488,218,157,4,31,4.914,"MemoryError: Unable to allocate 2.43 GiB for an array with s ...  to allocate 2.43 GiB for an array with shape (12, 27222524) and data type int64","UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+le_bail_gdohco3,l-bfgs-b,error,3.0,0.34,0.8,3,2256,2253,131,90,3,19,2.972,"ValueError: GdOHCO3: peaks ['1 0 1', '0 1 1', '0 0 2', '1 1  ...  '0 3 2'] are beyond 2theta = 180 degrees: index again (set intensities to None)",,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+le_bail_ka_doublet,l-bfgs-b,done,15.8,0.71,3.3,6,8435,8429,460,310,6,22,9.806,,,CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH
+le_bail_with_sample_holder,l-bfgs-b,error,17.8,0.56,0.7,1,691,690,46,2,0,14,38.05,"ValueError: TbOHCO3: peaks ['1 0 1', '0 0 2', '0 1 1', '1 0  ...  '4 4 0'] are beyond 2theta = 180 degrees: index again (set intensities to None)",,ABNORMAL: 
+refine_silicon,tnc,done,27.6,0.45,26.1,9,46108,46099,0,161,4,34,7.678,,,Linear search failed
+refine_gdohco3,tnc,killed >60 s,60.1,0.33,58.0,11,141084,141073,0,339,1,55,2.156,,"UserWarning: _atom_site_B_iso_or_equiv values (0.0079 to 0.0139) are all below 0.1 A^2, too small for B: reading them as U",Max. number of function evaluations reached
+le_bail_gdohco3,tnc,done,6.2,0.34,4.6,6,13041,13035,0,65,5,25,2.161,,,Linear search failed
+le_bail_ka_doublet,tnc,done,18.7,0.71,6.5,6,15821,15815,0,105,3,22,6.711,,,Converged (|x_n-x_(n-1)| ~= 0)
+le_bail_with_sample_holder,tnc,error,16.4,0.56,3.0,2,4302,4300,0,34,1,19,18.147,"ValueError: TbOHCO3: peaks ['0 1 1', '1 1 1', '1 1 2', '2 1  ...  '4 4 0'] are beyond 2theta = 180 degrees: index again (set intensities to None)",,Max. number of function evaluations reached
